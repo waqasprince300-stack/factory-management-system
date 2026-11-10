@@ -17,6 +17,7 @@ from core.config import (
     DEFAULT_BOBBIN_RATE_PER_METER,
     DEFAULT_MACHINE_HEADS,
     DEFAULT_CONE_PRICE,
+    DEFAULT_BOBBIN_CONE_PRICE,
     DEFAULT_MACHINE_RPM,
     DEFAULT_SHIFT_HOURS,
     DOUBLE_HEAD_WIDTH_THRESHOLD_MM,
@@ -272,7 +273,7 @@ def aggregate_suit_parts(
 
                 # Rule 2: If one or both lack a valid code, merge by non-generic shade name if needle matches
                 GENERIC_NAMES = {"CD", "COLOR", "THREAD", "NONE", "N/A", "-", "", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
-                if name_upper and name_upper not in GENERIC_NAMES and name_upper == ex_name_upper:
+                if name_upper and name_upper not in GENERIC_NAMES and not name_upper.isdigit() and name_upper == ex_name_upper:
                     target_key = ex_k
                     break
 
@@ -378,9 +379,14 @@ def calculate_full_production(
         chk_suffix = f" [Check: {chk_code}]" if chk_code else ""
 
         if is_same:
-            exact_cones_per_shade = cones_per_suit * suits_per_base_color * waste_mult
-            int_cones_per_shade = math.ceil(exact_cones_per_shade) if exact_cones_per_shade > 0 else 1
-            total_same_shade_cones = int_cones_per_shade * b_count
+            if m_1_suit > 0 and num_pieces > 0:
+                exact_cones_per_shade = cones_per_suit * suits_per_base_color * waste_mult
+                int_cones_per_shade = max(1, math.ceil(exact_cones_per_shade))
+                total_same_shade_cones = int_cones_per_shade * b_count
+            else:
+                exact_cones_per_shade = 0.0
+                int_cones_per_shade = 0
+                total_same_shade_cones = 0
 
             total_same_cones_int += total_same_shade_cones
             total_order_cones_int += total_same_shade_cones
@@ -398,14 +404,18 @@ def calculate_full_production(
                 "1 Suit (m)": round(m_1_suit, 1),
                 "1 Frame (m)": round(m_1_frame, 0),
                 "Cones / Suit": round(cones_per_suit, 4),
-                "Per Color Cones": f"{int_cones_per_shade} Cones ({suits_per_base_color} suits)",
+                "Per Color Cones": f"{int_cones_per_shade} Cones ({suits_per_base_color} suits)" if int_cones_per_shade > 0 else "— (0 Cones)",
                 "Kul Cones (🧵)": total_same_shade_cones,
                 "Formula / Note": formula_note
             })
 
         else:
-            exact_cones_order = cones_per_suit * num_pieces * waste_mult
-            int_cones_order = math.ceil(exact_cones_order) if exact_cones_order > 0 else 1
+            if m_1_suit > 0 and num_pieces > 0:
+                exact_cones_order = cones_per_suit * num_pieces * waste_mult
+                int_cones_order = max(1, math.ceil(exact_cones_order))
+            else:
+                exact_cones_order = 0.0
+                int_cones_order = 0
 
             total_common_cones_int += int_cones_order
             total_order_cones_int += int_cones_order
@@ -424,7 +434,7 @@ def calculate_full_production(
                 "1 Suit (m)": round(m_1_suit, 1),
                 "1 Frame (m)": round(m_1_frame, 0),
                 "Cones / Suit": round(cones_per_suit, 4),
-                "Per Color Cones": f"— ({lot_label})",
+                "Per Color Cones": f"— ({lot_label})" if int_cones_order > 0 else "— (0 Cones)",
                 "Kul Cones (🧵)": int_cones_order,
                 "Formula / Note": formula_note
             })
@@ -455,7 +465,7 @@ def calculate_full_production(
             part_heads = max(1, int(cfg.get("heads", def_h)))
             pieces_per_frame = part_heads * c_in_rep
             total_part_pieces_needed = num_pieces * p_rep
-            p_runs = max(1, int(math.ceil(total_part_pieces_needed / float(pieces_per_frame)))) if p_rep > 0 else 0
+            p_runs = max(1, int(math.ceil(total_part_pieces_needed / float(pieces_per_frame)))) if (p_rep > 0 and num_pieces > 0) else 0
             p_runs_clr = round(p_runs / float(b_count), 1) if b_count > 0 else p_runs
 
             p_st_suit = int(round(p_st * cfg["rate_st_mult"]))
@@ -493,7 +503,7 @@ def calculate_full_production(
     frame_length_m = ((machine_heads * pitch_mm) / 1000.0) + 0.5
     total_bukram_m = round(total_runs * frame_length_m, 1)
     bukram_rolls_exact = (total_bukram_m / bukram_roll_meters) if bukram_roll_meters > 0 else 0.0
-    bukram_rolls_int = math.ceil(bukram_rolls_exact) if bukram_rolls_exact > 0 else 1
+    bukram_rolls_int = max(1, math.ceil(bukram_rolls_exact)) if (total_runs > 0 and bukram_rolls_exact > 0) else 0
     bukram_cost_order = bukram_rolls_int * bukram_price_per_roll
     bukram_cost_suit = round(bukram_cost_order / max(1, num_pieces), 2)
 
@@ -507,7 +517,7 @@ def calculate_full_production(
         order_bobbin_m = (grand_stitches / 1000.0) * 3.5 * waste_mult
     b_cap = max(100.0, float(bobbin_cone_capacity_val))
     bobbin_cones = math.ceil(order_bobbin_m / b_cap) if order_bobbin_m > 0 else 0
-    bobbin_cost_order = bobbin_cones * 320.0
+    bobbin_cost_order = bobbin_cones * DEFAULT_BOBBIN_CONE_PRICE
     bobbin_cost_suit = round(bobbin_cost_order / max(1, num_pieces), 2)
 
     # 3. Needle Bar Sequence Map (1 to 15)
@@ -583,7 +593,8 @@ def calculate_full_production(
     frame_change_loss_mins = DEFAULT_FRAME_CHANGE_MINUTES * total_runs
     pure_stitch_hours = round(stitching_mins_total / 60.0, 1)
     real_total_hours = round((stitching_mins_total + color_change_loss_mins + frame_change_loss_mins) / 60.0, 1)
-    real_shifts = max(1, int(math.ceil(real_total_hours / shift_hours)))
+    safe_shift_hours = max(1.0, float(shift_hours)) if (shift_hours is not None and float(shift_hours) > 0) else float(DEFAULT_SHIFT_HOURS)
+    real_shifts = int(math.ceil(real_total_hours / safe_shift_hours)) if real_total_hours > 0 else 0
     real_days = round(real_shifts / 2.0, 1)
 
     # 5. Financial Costing vs Net Profit (Munafa)

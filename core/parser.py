@@ -270,7 +270,7 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
     attrs = extract_part_attributes(target_name, repeat, width_mm)
 
     # Sequins Count (finds Sequins: anywhere on page, multi-column safe)
-    seq_hdr = next((w for w in words if w["text"] == "Sequins:"), None)
+    seq_hdr = next((w for w in words if w["text"].lower().rstrip(":") == "sequins"), None)
     tu_hdr = next((w for w in words if "thread" in w["text"].lower() and (not seq_hdr or w["top"] > seq_hdr["top"])), None)
 
     sequins_total = 0
@@ -572,7 +572,15 @@ def update_image_thread_colors(stitches: int, preset: str = "2_colors") -> list[
 def parse_image_part(file_bytes: bytes, filename: str) -> dict:
     """
     Parses an uploaded image safely and initializes an editable part entry.
+    Runs fast Windows Native OCR to auto-extract Stitches, Repeat, Design Name, and Thread Colors
+    if the image is a Wilcom worksheet.
     """
+    try:
+        from core.ocr import parse_wilcom_image_ocr
+        return parse_wilcom_image_ocr(file_bytes, filename)
+    except Exception:
+        pass
+
     clean_name = sanitize_filename(filename)
     Image.MAX_IMAGE_PIXELS = 30000000  # Safe limit against decompression bombs
 

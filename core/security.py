@@ -35,9 +35,9 @@ def validate_uploaded_file(file_bytes: bytes, filename: str) -> tuple[bool, str]
     if ext not in ALLOWED_EXTENSIONS:
         return False, f"Yeh file format ({ext}) allowed nahi hai. Sirf PDF ya Image (PNG, JPG, WEBP) chalay gi."
 
-    # Magic byte checks
+    # Magic byte checks (ISO 32000-1 allows %PDF- anywhere within first 1024 bytes)
     if ext == ".pdf":
-        if not file_bytes.startswith(b"%PDF-"):
+        if b"%PDF-" not in file_bytes[:1024]:
             return False, "File PDF format ke standard header se match nahi kar rahi."
     elif ext in {".png"}:
         if not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):

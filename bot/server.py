@@ -186,11 +186,16 @@ class WhatsAppWebhookHandler(BaseHTTPRequestHandler):
                             msg_type = msg.get("type")
                             session = get_user_session(from_phone)
 
-                            # Handle Document (Wilcom PDF)
-                            if msg_type == "document":
-                                doc_info = msg.get("document", {})
-                                doc_id = doc_info.get("id")
-                                fname = doc_info.get("filename", "wilcom.pdf")
+                            # Handle Document (Wilcom PDF) or Photo / Image
+                            if msg_type in ("document", "image"):
+                                if msg_type == "document":
+                                    doc_info = msg.get("document", {})
+                                    doc_id = doc_info.get("id")
+                                    fname = doc_info.get("filename", "wilcom.pdf")
+                                else:
+                                    doc_info = msg.get("image", {})
+                                    doc_id = doc_info.get("id")
+                                    fname = "design_photo.jpg"
 
                                 if doc_id and META_WHATSAPP_TOKEN:
                                     # Fetch download URL

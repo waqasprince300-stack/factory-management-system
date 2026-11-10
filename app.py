@@ -123,8 +123,8 @@ if "parts" not in st.session_state:
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 
-if "custom_same_overrides" not in st.session_state:
-    st.session_state.custom_same_overrides = {}
+if "deleted_parts" not in st.session_state:
+    st.session_state.deleted_parts = set()
 
 if "app_mode" not in st.session_state:
     st.session_state.app_mode = "quick"
@@ -1097,7 +1097,7 @@ with c_up_reset:
     if st.button("🗑️ Reset", key="clear_uploaded_btn", use_container_width=True, help="Tamam files aur calculations clear karein"):
         st.session_state.parts = {}
         st.session_state.suit_design_name = ""
-        st.session_state.custom_same_overrides = {}
+        st.session_state.deleted_parts = set()
         st.session_state.uploader_key += 1
         st.rerun()
 
@@ -1234,12 +1234,13 @@ if uploaded_files:
                 st.session_state.suit_design_name = clean_raw
 
         # Feature 1: Auto-detect machine heads from file name if present
-        h_match = re.search(r'(20|24|28|30|32|36|40|44|48|56)\s*(?:head|heads|h)', fname, re.I)
+        h_match = re.search(r'(?:[\(\[\{_\s]|^)(20|24|28|30|32|36|40|44|48|56)\s*(?:head|heads|h)\b', fname, re.I)
         if h_match and not st.session_state.get("_user_set_heads"):
             auto_heads_val = int(h_match.group(1))
             if auto_heads_val != st.session_state.saved_heads:
                 st.session_state.saved_heads = auto_heads_val
                 st.query_params["heads"] = str(auto_heads_val)
+                st.rerun()
 
         if ext == "pdf":
             try:
@@ -1248,14 +1249,14 @@ if uploaded_files:
                     parsed_parts = [parsed_parts]
                 for idx, part_data in enumerate(parsed_parts):
                     sub_h = f"{h}_{idx}" if len(parsed_parts) > 1 else h
-                    if sub_h not in st.session_state.parts:
+                    if sub_h not in st.session_state.parts and sub_h not in st.session_state.deleted_parts:
                         part_data["hash"] = sub_h
                         part_data["file_name"] = fname
                         st.session_state.parts[sub_h] = part_data
             except Exception as e:
                 st.error(f"PDF Parsing Error in {fname}: {e}")
         else:
-            if h not in st.session_state.parts:
+            if h not in st.session_state.parts and h not in st.session_state.deleted_parts:
                 try:
                     data = parse_image_part(c, fname)
                     data["hash"] = h
@@ -1397,27 +1398,32 @@ for p_key in part_keys:
     with st.container():
         st.markdown(card_html, unsafe_allow_html=True)
 
-        if p.get("is_image"):
+        is_manual_setup = bool(p.get("is_image") or p.get("stitches", 0) <= 0 or not p.get("thread_colors"))
+        if is_manual_setup:
+            title_text = "📸 Photo / Image Setup Controls" if p.get("is_image") else "⚠️ Scanned / Photo PDF Setup Controls"
+            desc_text = "Image se stitches automatic read nahi hotay." if p.get("is_image") else "Is PDF se stitches detect nahi hue (Scanned image PDF)."
             st.markdown(
-                '<div style="background:rgba(245,158,11,0.06); border:1.5px dashed var(--accent-amber); border-radius:8px; padding:10px 14px; margin-bottom:10px;">'
-                '<div style="font-size:0.83rem; font-weight:800; color:var(--accent-amber); margin-bottom:2px;">📸 Photo / Image Setup Controls</div>'
-                '<div style="font-size:0.75rem; color:var(--text-secondary);">Image se stitches automatic read nahi hotay. Neeche apne design ke Stitches aur Dhaaga Scheme set karein:</div>'
-                '</div>',
+                f'<div style="background:rgba(245,158,11,0.06); border:1.5px dashed var(--accent-amber); border-radius:8px; padding:10px 14px; margin-bottom:10px;">'
+                f'<div style="font-size:0.83rem; font-weight:800; color:var(--accent-amber); margin-bottom:2px;">{title_text}</div>'
+                f'<div style="font-size:0.75rem; color:var(--text-secondary);">{desc_text} Neeche apne design ke Stitches aur Dhaaga Scheme set karein:</div>'
+                f'</div>',
                 unsafe_allow_html=True
             )
             i_col_img, i_col_name, i_col_st, i_col_pre = st.columns([1.0, 2.2, 1.8, 2.2])
             with i_col_img:
                 if p.get("image_bytes"):
                     st.image(p["image_bytes"], use_container_width=True)
+                else:
+                    st.markdown('<div style="font-size:2.2rem; text-align:center; padding-top:6px;">📄</div>', unsafe_allow_html=True)
             with i_col_name:
                 p_name_val = st.text_input("Part Name", value=p.get("design_name", "Part"), key=f"img_name_{p_key}")
                 if p_name_val != p.get("design_name"):
                     p["design_name"] = p_name_val
                     st.rerun()
             with i_col_st:
-                cur_img_st = int(p.get("stitches", 60000))
+                cur_img_st = int(p.get("stitches", 0)) or 60000
                 p_st_val = st.number_input("Stitches (1R)", min_value=500, max_value=5000000, value=cur_img_st, step=5000, key=f"img_st_{p_key}")
-                if p_st_val != cur_img_st:
+                if p_st_val != p.get("stitches"):
                     p["stitches"] = p_st_val
                     tot_top = round((p_st_val / 1000.0) * 4.8, 1)
                     p["total_thread_m"] = tot_top
@@ -1525,6 +1531,7 @@ for p_key in part_keys:
             st.markdown('</div>', unsafe_allow_html=True)
 
 if to_delete and to_delete in st.session_state.parts:
+    st.session_state.deleted_parts.add(to_delete)
     del st.session_state.parts[to_delete]
     st.rerun()
 
@@ -1537,10 +1544,6 @@ total_suit_stitches, total_suit_sequins, total_suit_bobbin_m, colors_dict = aggr
     default_heads=machine_heads,
     base_colors=base_colors_count
 )
-
-for code in colors_dict:
-    if code in st.session_state.custom_same_overrides:
-        colors_dict[code]["is_same"] = st.session_state.custom_same_overrides[code]
 
 results = calculate_full_production(
     total_suit_stitches=total_suit_stitches,
@@ -1777,6 +1780,7 @@ with tab_store:
             <span style="margin-left:8px;">🧵 <strong>Dhaaga:</strong> {total_order_cones} Cones</span>
             <span style="margin-left:12px;">🧵 <strong>Bobbin:</strong> {bobbin_cones} Cones (~{bobbin_kg:.2f} kg)</span>
             <span style="margin-left:12px;">📜 <strong>Bukram/Paper:</strong> {bukram_rolls_int} Rolls ({total_bukram_m:,.0f}m)</span>
+            {f'<span style="margin-left:12px;">✨ <strong>Sitara / Sequins:</strong> {total_suit_sequins:,} / suit (~{total_suit_sequins * num_pieces:,.0f} Order)</span>' if total_suit_sequins > 0 else ''}
         </div>
         <div>
             <span>Order: <strong>{num_pieces} Suits</strong> ({lots_count:g} Lots) | Machine: <strong>{machine_heads}H</strong> | <strong>{total_runs} Repeats</strong></span>
@@ -1826,7 +1830,7 @@ with tab_store:
         st.markdown(table_html, unsafe_allow_html=True)
 
         # WhatsApp simple dhaaga order text (Sirf Dhaaga & Cones)
-        b_clean_clr = "White" if "white" in b_clr_label.lower() else ("Black" if "black" in b_clr_label.lower() else b_clr_label.split()[0])
+        b_clean_clr = "White" if "white" in b_clr_label.lower() else ("Black" if "black" in b_clr_label.lower() else (b_clr_label.split()[0] if b_clr_label.split() else "White"))
         lot_txt = f"({lots_count:g} Lots)" if lots_count > 1 else "(1 Lot)"
         store_summary_text = f"🧵 *DHAAGA ORDER — {raw_design_name}*\n"
         store_summary_text += f"Order: *{num_pieces} Suits* {lot_txt}\n\n"

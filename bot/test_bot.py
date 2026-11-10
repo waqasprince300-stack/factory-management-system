@@ -84,7 +84,7 @@ def run_tests(custom_pdf_path=None):
 
     assert len(result["pdf_bytes"]) > 1000, "PDF bytes too small!"
     assert "DHAAGA ORDER" in result["text_reply"], "Header missing in reply!"
-    assert "Kul Dhaaga Cones" in result["text_reply"], "Total cones missing in reply!"
+    assert "Total Dhaaga" in result["text_reply"] or "Kul Dhaaga Cones" in result["text_reply"], "Total cones missing in reply!"
 
     print("\n" + "=" * 65)
     print("✅ TEST 100% KAMYAB! Bot bilkul theek chal raha hai.")

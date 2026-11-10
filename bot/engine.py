@@ -4,6 +4,7 @@ Processes incoming Wilcom PDF files & Text Commands, generates production calcul
 formatted WhatsApp messages and printable PDF Job Cards.
 """
 
+import os
 import re
 import math
 import pandas as pd
@@ -92,8 +93,13 @@ def process_whatsapp_pdf(pdf_bytes: bytes, filename: str, overrides: dict = None
     pieces_per_lot = heads_val * base_shades_val
     num_pieces = int(round(pieces_per_lot * lots_val))
 
-    # 2. Parse Wilcom PDF
-    parsed_parts = parse_wilcom_pdf(pdf_bytes, filename)
+    # 2. Parse Wilcom PDF or Photo
+    ext = os.path.splitext(filename.lower())[1]
+    if ext in ('.jpg', '.jpeg', '.png', '.webp') or (b"%PDF-" not in pdf_bytes[:1024]):
+        from core.parser import parse_image_part
+        parsed_parts = [parse_image_part(pdf_bytes, filename)]
+    else:
+        parsed_parts = parse_wilcom_pdf(pdf_bytes, filename)
     if isinstance(parsed_parts, dict):
         parsed_parts = [parsed_parts]
 
@@ -332,7 +338,7 @@ def process_whatsapp_text_command(cmd_text: str, session: dict) -> str:
             "⚙️ *MOJOODA BOT SETTINGS:*\n"
             f"• Machine Heads: *{h} Heads*\n"
             f"• Base Shades: *{s} Colors*\n"
-            f"• Kul Lots: *{l:g} Lot* ({h * s * l:,.0f} Suits)\n"
+            f"• Kul Lots: *{l:g} {'Lots' if l > 1 else 'Lot'}* ({h * s * l:,.0f} Suits)\n"
             f"• Stitch Rate: *Rs {r:.2f}* / 1k stitches\n\n"
             "Ab apni Wilcom PDF bhejein!"
         )
