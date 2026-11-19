@@ -54,6 +54,7 @@ def validate_uploaded_file(file_bytes: bytes, filename: str) -> tuple[bool, str]
         try:
             import io
             from PIL import Image
+            Image.MAX_IMAGE_PIXELS = 150_000_000
             im = Image.open(io.BytesIO(file_bytes))
             im.verify()
         except Exception:

@@ -51,7 +51,7 @@ from core.config import (
     DEFAULT_BOBBIN_RATE_PER_METER
 )
 from core.security import validate_uploaded_file
-from core.parser import parse_wilcom_pdf, parse_image_part, update_image_thread_colors, extract_repeat_from_text, extract_dual_shade
+from core.parser import parse_wilcom_pdf, parse_image_part, update_image_thread_colors, rescale_part_thread_colors, extract_repeat_from_text, extract_dual_shade
 from core.pdf_report import generate_job_card_pdf
 from core.calculator import (
     aggregate_suit_parts,
@@ -1262,6 +1262,8 @@ if uploaded_files:
                     data["hash"] = h
                     data["file_name"] = fname
                     st.session_state.parts[h] = data
+                    if data.get("design_name") and data["design_name"] not in ("Part (Photo)", "Part") and (not st.session_state.get("suit_design_name") or st.session_state.suit_design_name == "Embroidery Design"):
+                        st.session_state.suit_design_name = data["design_name"]
                 except Exception as e:
                     st.error(f"Image Error in {fname}: {e}")
 
@@ -1310,7 +1312,10 @@ to_delete = None
 
 has_any_image = any(p.get("is_image") for p in st.session_state.parts.values())
 if has_any_image:
-    st.info("💡 **Photo / Image Reference Mode:** Wilcom PDF mein stitches aur dhaaga automatic read hotay hain. Kyunki aap ne photo upload ki hai, is liye aap neeche apne design ke **Stitches (1R)** aur **Dhaaga Scheme** customize kar sakte hain. Poora hisaab live update hoga!")
+    if any(p.get("is_ocr_detected") for p in st.session_state.parts.values()):
+        st.success("✨ **Wilcom Photo Auto-Detected:** Photo se Stitches aur Design Details Windows OCR ke zariye automatically read kar li gayi hain! Agar koi tabdeeli karni ho to neeche edit bhi kar sakte hain.")
+    else:
+        st.info("💡 **Photo Reference Mode:** Photo se stitches aur dhaaga scheme neeche customize karein. Poora hisaab live update hoga!")
 
 for p_key in part_keys:
     p = st.session_state.parts[p_key]
@@ -1400,12 +1405,19 @@ for p_key in part_keys:
 
         is_manual_setup = bool(p.get("is_image") or p.get("stitches", 0) <= 0 or not p.get("thread_colors"))
         if is_manual_setup:
-            title_text = "📸 Photo / Image Setup Controls" if p.get("is_image") else "⚠️ Scanned / Photo PDF Setup Controls"
-            desc_text = "Image se stitches automatic read nahi hotay." if p.get("is_image") else "Is PDF se stitches detect nahi hue (Scanned image PDF)."
+            if p.get("is_ocr_detected"):
+                title_text = "✨ Wilcom Photo Auto-Detected (OCR Controls)"
+                desc_text = "Photo se Stitches aur Details automatically read ho chuki hain. Aap mazeed customize bhi kar sakte hain:"
+            elif p.get("is_image"):
+                title_text = "📸 Photo / Image Setup Controls"
+                desc_text = "Image se stitches aur dhaaga scheme set karein:"
+            else:
+                title_text = "⚠️ Scanned / Photo PDF Setup Controls"
+                desc_text = "Is PDF se text detect nahi hua. Neeche apne design ke Stitches aur Dhaaga Scheme set karein:"
             st.markdown(
                 f'<div style="background:rgba(245,158,11,0.06); border:1.5px dashed var(--accent-amber); border-radius:8px; padding:10px 14px; margin-bottom:10px;">'
                 f'<div style="font-size:0.83rem; font-weight:800; color:var(--accent-amber); margin-bottom:2px;">{title_text}</div>'
-                f'<div style="font-size:0.75rem; color:var(--text-secondary);">{desc_text} Neeche apne design ke Stitches aur Dhaaga Scheme set karein:</div>'
+                f'<div style="font-size:0.75rem; color:var(--text-secondary);">{desc_text}</div>'
                 f'</div>',
                 unsafe_allow_html=True
             )
@@ -1422,25 +1434,30 @@ for p_key in part_keys:
                     st.rerun()
             with i_col_st:
                 cur_img_st = int(p.get("stitches", 0)) or 60000
-                p_st_val = st.number_input("Stitches (1R)", min_value=500, max_value=5000000, value=cur_img_st, step=5000, key=f"img_st_{p_key}")
+                p_st_val = st.number_input("Stitches (1R)", min_value=500, max_value=5000000, value=cur_img_st, step=1000, key=f"img_st_{p_key}")
                 if p_st_val != p.get("stitches"):
                     p["stitches"] = p_st_val
                     tot_top = round((p_st_val / 1000.0) * 4.8, 1)
                     p["total_thread_m"] = tot_top
                     p["total_bobbin_m"] = round((p_st_val / 1000.0) * 3.5, 1)
                     p["raw_thread_usage"] = f"{tot_top:.1f}m"
-                    p["thread_colors"] = update_image_thread_colors(p_st_val, p.get("color_preset", "2_colors"))
+                    p["thread_colors"] = rescale_part_thread_colors(p.get("thread_colors", []), p_st_val)
                     st.rerun()
             with i_col_pre:
-                preset_labels = {
+                preset_labels = {}
+                if p.get("is_ocr_detected"):
+                    preset_labels["auto_ocr"] = f"✨ Wilcom Detected ({len(p.get('thread_colors', []))} Colors)"
+                preset_labels.update({
                     "1_color_same": "1 Color (Matching Base)",
                     "2_colors": "2 Colors (Matching + Tilla)",
                     "3_colors": "3 Colors (Matching + 2 Shades)",
-                    "4_colors": "4 Colors (Multi-Color)"
-                }
-                cur_pre = p.get("color_preset", "2_colors")
+                    "4_colors": "4 Colors (Multi-Color)",
+                    "5_colors": "5 Colors (5 Shades Multi)",
+                    "6_colors": "6 Colors (Heavy 6 Shades)"
+                })
+                cur_pre = p.get("color_preset", "auto_ocr" if p.get("is_ocr_detected") else "2_colors")
                 pre_keys = list(preset_labels.keys())
-                pre_idx = pre_keys.index(cur_pre) if cur_pre in pre_keys else 1
+                pre_idx = pre_keys.index(cur_pre) if cur_pre in pre_keys else (0 if p.get("is_ocr_detected") else 1)
                 p_pre_val = st.selectbox(
                     "Dhaaga Scheme",
                     options=pre_keys,
@@ -1450,7 +1467,8 @@ for p_key in part_keys:
                 )
                 if p_pre_val != cur_pre:
                     p["color_preset"] = p_pre_val
-                    p["thread_colors"] = update_image_thread_colors(int(p.get("stitches", 60000)), p_pre_val)
+                    if p_pre_val != "auto_ocr":
+                        p["thread_colors"] = update_image_thread_colors(int(p.get("stitches", 60000)), p_pre_val)
                     st.rerun()
 
         c_col1, c_col2, c_col3, c_col4 = st.columns([3.8, 2.4, 3.3, 0.5])
@@ -1656,7 +1674,7 @@ def format_whatsapp_row(r) -> str:
 
 
 # KPI Metric Cards Grid (Monochromatic Industrial Palette)
-lot_display_title = f"Total {lots_count:g} Lots" if lots_count > 1 else "Poori Lot"
+lot_display_title = f"Total {lots_count:g} Lots" if lots_count != 1 else "Poori Lot"
 st.markdown(f"""
 <div class="kpi-grid">
     <div class="kpi-card featured">

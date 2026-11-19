@@ -561,12 +561,52 @@ def update_image_thread_colors(stitches: int, preset: str = "2_colors") -> list[
             {"needle": 3, "code": "3156", "name": "Resham Shade 2", "length_m": round(total_top * 0.20, 1)},
             {"needle": 4, "code": "Sona", "name": "Sona Tilla", "length_m": round(total_top * 0.15, 1)}
         ]
+    elif preset == "5_colors":
+        return [
+            {"needle": 1, "code": "Same", "name": "Matching (Same Base)", "length_m": round(total_top * 0.35, 1)},
+            {"needle": 2, "code": "3019", "name": "Resham Shade 1", "length_m": round(total_top * 0.20, 1)},
+            {"needle": 3, "code": "3156", "name": "Resham Shade 2", "length_m": round(total_top * 0.18, 1)},
+            {"needle": 4, "code": "3084", "name": "Resham Shade 3", "length_m": round(total_top * 0.15, 1)},
+            {"needle": 5, "code": "Sona", "name": "Sona Tilla", "length_m": round(total_top * 0.12, 1)}
+        ]
+    elif preset == "6_colors":
+        return [
+            {"needle": 1, "code": "Same", "name": "Matching (Same Base)", "length_m": round(total_top * 0.30, 1)},
+            {"needle": 2, "code": "3019", "name": "Resham Shade 1", "length_m": round(total_top * 0.18, 1)},
+            {"needle": 3, "code": "3156", "name": "Resham Shade 2", "length_m": round(total_top * 0.16, 1)},
+            {"needle": 4, "code": "3084", "name": "Resham Shade 3", "length_m": round(total_top * 0.14, 1)},
+            {"needle": 5, "code": "5071", "name": "Resham Shade 4", "length_m": round(total_top * 0.12, 1)},
+            {"needle": 6, "code": "Sona", "name": "Sona Tilla", "length_m": round(total_top * 0.10, 1)}
+        ]
     else:
         # Default: 2_colors (75% Same, 25% Tilla)
         return [
             {"needle": 1, "code": "Same", "name": "Matching (Same Base)", "length_m": round(total_top * 0.75, 1)},
             {"needle": 2, "code": "Sona", "name": "Sona Tilla", "length_m": round(total_top * 0.25, 1)}
         ]
+
+
+def rescale_part_thread_colors(thread_colors: list[dict], new_stitches: int) -> list[dict]:
+    """
+    Scales existing thread color usage proportionally to new stitch count
+    without wiping out custom codes, OCR names, or needle assignments.
+    """
+    if not thread_colors:
+        return update_image_thread_colors(new_stitches)
+    total_top = round((max(100, int(new_stitches)) / 1000.0) * 4.8, 1)
+    old_total_m = sum(float(tc.get("length_m", 0.0)) for tc in thread_colors)
+    if old_total_m <= 0:
+        share = round(total_top / max(1, len(thread_colors)), 1)
+        for tc in thread_colors:
+            tc["length_m"] = share
+            tc["raw_length"] = f"{share:.1f}m"
+        return thread_colors
+    mult = total_top / old_total_m
+    for tc in thread_colors:
+        scaled = round(float(tc.get("length_m", 0.0)) * mult, 1)
+        tc["length_m"] = scaled
+        tc["raw_length"] = f"{scaled:.1f}m"
+    return thread_colors
 
 
 def parse_image_part(file_bytes: bytes, filename: str) -> dict:
@@ -582,10 +622,15 @@ def parse_image_part(file_bytes: bytes, filename: str) -> dict:
         pass
 
     clean_name = sanitize_filename(filename)
-    Image.MAX_IMAGE_PIXELS = 30000000  # Safe limit against decompression bombs
+    Image.MAX_IMAGE_PIXELS = 150_000_000  # Safe limit against decompression bombs
 
     img = Image.open(io.BytesIO(file_bytes))
-    img = ImageOps.exif_transpose(img)  # Auto-orient based on mobile/camera EXIF
+    try:
+        img = ImageOps.exif_transpose(img)  # Auto-orient based on mobile/camera EXIF
+    except Exception:
+        pass
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
     width, height = img.size
 
     base_name = clean_name.rsplit(".", 1)[0]

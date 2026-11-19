@@ -115,6 +115,7 @@ def compute_part_heads_config(
         h = def_h
         thread_h = float(def_h)
         rate_mult = rep * 1.0
+        dhaaga_mult = rate_mult
         badge = f"{rep:g}R · Saray Head ({def_h}H)"
         badge_type = "standard"
         desc = f"{rep:g} Repeat — Saray {def_h} Heads (Stitches × {rep:g})"
@@ -123,14 +124,15 @@ def compute_part_heads_config(
     elif mode == "1_rep_half":
         h = half_h
         thread_h = float(half_h)
-        rate_mult = rep * 1.0
+        rate_mult = rep * 1.0  # Party pays full double head stitches rate
+        dhaaga_mult = rep * (half_h / float(def_h))  # Only active 15 heads consume thread (half dhaaga)
         width_val = float(part_d.get("width_mm") or 0.0)
         if width_val > DOUBLE_HEAD_WIDTH_THRESHOLD_MM:
             badge = f"{rep:g}R · Double Head ({half_h}H)"
-            desc = f"{rep:g} Repeat — Double Head ({half_h} Heads) [Width: {width_val:g}mm > 450mm]"
+            desc = f"{rep:g} Repeat — Double Head ({half_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g}) [Width: {width_val:g}mm > 450mm]"
         else:
             badge = f"{rep:g}R · Half Head ({half_h}H)"
-            desc = f"{rep:g} Repeat — Half {half_h} Heads (Stitches × {rep:g})"
+            desc = f"{rep:g} Repeat — Half Head ({half_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
         badge_type = "double"
         colors_in_rep = 1
 
@@ -138,6 +140,7 @@ def compute_part_heads_config(
         h = half_h
         thread_h = float(half_h)
         rate_mult = rep
+        dhaaga_mult = rate_mult
         badge = f"{rep:g}R · 2 Clr Saray Head ({half_h}H)"
         badge_type = "standard"
         desc = f"{rep:g} Repeat — 2 Colors Saray Head (Har Color {half_h} Heads)"
@@ -146,10 +149,11 @@ def compute_part_heads_config(
     elif mode == "half_rep_half":
         h = quarter_h
         thread_h = float(quarter_h)
-        rate_mult = rep
+        rate_mult = rep * 1.0
+        dhaaga_mult = rep * (quarter_h / float(def_h))
         badge = f"{rep:g}R · 2 Clr Half Head ({quarter_h}H)"
         badge_type = "double"
-        desc = f"{rep:g} Repeat — 2 Colors Half Head (Har Color {quarter_h} Heads)"
+        desc = f"{rep:g} Repeat — 2 Colors Half Head ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
         colors_in_rep = 2
 
     elif mode == "head_9":
@@ -158,6 +162,7 @@ def compute_part_heads_config(
         h = round(heads_exact)
         thread_h = heads_exact
         rate_mult = rep / float(colors_in_rep)
+        dhaaga_mult = rate_mult
         badge = f"{rep:g}R · 9 Head ({h}H)"
         badge_type = "multi"
         desc = f"{rep:g} Repeat — 9 Head Mode (3 Colors/Frame, Stitches ÷ 3)"
@@ -168,6 +173,7 @@ def compute_part_heads_config(
         h = round(heads_exact)
         thread_h = heads_exact
         rate_mult = rep / float(colors_in_rep)
+        dhaaga_mult = rate_mult
         badge = f"{rep:g}R · 4 Head ({h}H)"
         badge_type = "multi"
         desc = f"{rep:g} Repeat — 4 Head Mode ({b_col} Colors/Frame, Stitches ÷ {b_col})"
@@ -177,6 +183,7 @@ def compute_part_heads_config(
         h = int(part_d.get("heads", def_h))
         thread_h = float(h)
         rate_mult = rep * (h / float(def_h))
+        dhaaga_mult = rate_mult
         badge = f"{rep:g}R · Custom ({h}H)"
         badge_type = "standard"
         desc = f"{rep:g} Repeat — Custom {h} Heads"
@@ -188,6 +195,7 @@ def compute_part_heads_config(
         "heads": h,
         "thread_heads": thread_h,
         "rate_st_mult": rate_mult,
+        "dhaaga_mult": dhaaga_mult,
         "badge": badge,
         "badge_type": badge_type,
         "desc": desc,
@@ -222,9 +230,10 @@ def aggregate_suit_parts(
         p["cfg"] = cfg
 
         rate_mult = cfg["rate_st_mult"]
+        dhaaga_mult = cfg.get("dhaaga_mult", rate_mult)
         total_suit_stitches += int(round(st_single * rate_mult))
         total_suit_sequins += int(round(sq_single * rate_mult))
-        total_suit_bobbin_m += bob_single * rate_mult
+        total_suit_bobbin_m += bob_single * dhaaga_mult
 
         for tc in p.get("thread_colors", []):
             raw_code = str(tc.get("code", "")).strip()
@@ -245,7 +254,7 @@ def aggregate_suit_parts(
                 if check_c:
                     tc["check_code"] = check_c
 
-            part_suit_m = length_single * cfg["rate_st_mult"]
+            part_suit_m = length_single * dhaaga_mult
             part_frame_m = length_single * cfg["thread_heads"] * cfg["repeat"]
 
             norm_code = re.sub(r'\s+', ' ', raw_code).strip()
@@ -421,7 +430,7 @@ def calculate_full_production(
             total_order_cones_int += int_cones_order
             total_order_cones_exact += exact_cones_order
 
-            lot_label = f"Total {lots_count:g} Lots" if lots_count > 1 else "Poori Lot"
+            lot_label = f"Total {lots_count:g} Lots" if lots_count != 1 else "Poori Lot"
             formula_note = f"{lot_label} ({num_pieces} suits) = {int_cones_order} Cones{chk_suffix}"
 
             cone_rows.append({
@@ -463,9 +472,12 @@ def calculate_full_production(
             c_in_rep = max(1, cfg.get("colors_in_rep", 1))
 
             part_heads = max(1, int(cfg.get("heads", def_h)))
-            pieces_per_frame = part_heads * c_in_rep
-            total_part_pieces_needed = num_pieces * p_rep
-            p_runs = max(1, int(math.ceil(total_part_pieces_needed / float(pieces_per_frame)))) if (p_rep > 0 and num_pieces > 0) else 0
+            # Factory Floor Machine Repeats:
+            # Har color par design p_rep baar chalta hai (divided by c_in_rep colors per frame)
+            # 1 Lot me machine repeats = p_rep * (b_count / float(c_in_rep))
+            # Kul Order me machine repeats = (1 Lot repeats) * lots_count
+            p_lot_rep = p_rep * (b_count / float(c_in_rep))
+            p_runs = max(1, int(round(p_lot_rep * float(lots_count)))) if (p_rep > 0 and num_pieces > 0) else 0
             p_runs_clr = round(p_runs / float(b_count), 1) if b_count > 0 else p_runs
 
             p_st_suit = int(round(p_st * cfg["rate_st_mult"]))
