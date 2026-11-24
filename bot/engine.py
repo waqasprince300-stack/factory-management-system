@@ -78,7 +78,7 @@ def process_whatsapp_pdf(pdf_bytes: bytes, filename: str, overrides: dict = None
     # 1. Determine heads (Auto-detect from filename if present, else user override or default)
     heads_val = overrides.get("heads")
     if not heads_val:
-        h_match = re.search(r'\b(20|24|28|30|32|36|40|44|48|56)\s*(?:head|heads|h)\b', filename, re.I)
+        h_match = re.search(r'\b(20|24|28|30|32|36|40|44|48|56)[\s-]*(?:head|heads|h)\b', filename, re.I)
         if h_match:
             heads_val = int(h_match.group(1))
         else:
@@ -175,7 +175,7 @@ def process_whatsapp_pdf(pdf_bytes: bytes, filename: str, overrides: dict = None
 
     # 6. Format Design Name
     first_p = next(iter(parts_dict.values())) if parts_dict else {}
-    raw_dn = first_p.get("design_name") or filename.rsplit(".", 1)[0]
+    raw_dn = first_p.get("design_name") or (filename or "Design").rsplit(".", 1)[0]
     clean_dn = re.sub(r'[\(\[\{].*?[\)\]\}]', '', raw_dn).strip() or raw_dn.strip()
     safe_prefix = re.sub(r'[\\/*?:"<>|\s]', '_', clean_dn).strip('_') or "Design"
 
@@ -185,7 +185,7 @@ def process_whatsapp_pdf(pdf_bytes: bytes, filename: str, overrides: dict = None
         st_raw = int(round(p.get('stitches', 0)))
         p_det = part_runs.get(h, {})
         pdf_parts_list.append({
-            "name": p.get("design_name", "Part"),
+            "name": p.get("design_name") or p.get("filename") or p.get("file_name") or "Part",
             "setting": p_det.get("badge", ""),
             "wilcom_st": st_raw,
             "repeat": float(p.get("repeat", 1.0)),

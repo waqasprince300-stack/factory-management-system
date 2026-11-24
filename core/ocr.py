@@ -385,6 +385,9 @@ def parse_wilcom_image_ocr(file_bytes: bytes, filename: str) -> dict:
         from core.parser import update_image_thread_colors
         ocr_threads = update_image_thread_colors(final_st, "2_colors")
 
+    from core.parser import extract_stop_sequence_phases
+    stops_data, phases, avg_len = extract_stop_sequence_phases(ocr_text or "", total_top, final_st)
+
     return {
         "filename": clean_name,
         "design_name": final_name,
@@ -404,6 +407,9 @@ def parse_wilcom_image_ocr(file_bytes: bytes, filename: str) -> dict:
         "sequins_total": 0,
         "color_preset": "auto_ocr" if (detected_stitches or is_wilcom) else "2_colors",
         "thread_colors": ocr_threads,
+        "stops_data": stops_data,
+        "phases": phases,
+        "avg_stitch_length_mm": avg_len or round((total_top * 1000.0) / max(1, final_st), 1),
         "is_image": True,
         "is_ocr_detected": bool(detected_stitches or (ocr_text and is_wilcom)),
         "ocr_text": ocr_text,

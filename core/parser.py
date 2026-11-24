@@ -68,22 +68,38 @@ def extract_repeat_from_text(text: str) -> float:
 
     # 3. Bracketed pattern: [7 R], (7 R), {7 R}, [Half R], [1.5 R], [0.5 R], (2 R), [1R]
     # Suffix is strictly required for digits so that color codes/IDs like (104), (288), (60) are not matched as repeats!
-    m = re.search(r'[\[\(\{]\s*(?:(\d+(?:\.\d+)?)\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b|(\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)(?:\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b)?)\s*[\]\)\}]', t, re.I)
+    # Head specifications like (Double Head), [Half Head] must NOT be matched as repeats!
+    m = re.search(r'[\[\(\{]\s*(?:(\d+(?:\.\d+)?)\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b|(\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)(?!\s*[-]?\s*(?:head|heads|h\b))(?:\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b)?)\s*[\]\)\}]', t, re.I)
     if m:
-        token = m.group(1) or m.group(2)
+        token = (m.group(1) or m.group(2)).lower()
+        if token in ("half", "1/2"):
+            return 0.5
+        if token in ("double",):
+            return 2.0
+        if token in ("quarter", "1/4"):
+            return 0.25
         return parse_repeat_token(token)
 
     # 4. Unbracketed suffix: 7 R, 7-R, 7R, 1.5 R, 0.5 R, 7 Repeat, Half R, Double R
+    # Words like 'Double Head' must NOT match 'double' as a repeat
     m = re.search(r'\b(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)\s*(?:-?\s*(?:r|repeat|repeats|rpeat|rpeats|rept|times|chakkar|chaker)\b|x\b)', t, re.I)
     if m:
-        return parse_repeat_token(m.group(1))
+        token = m.group(1).lower()
+        if token in ("half", "1/2"):
+            return 0.5
+        if token in ("double",):
+            return 2.0
+        if token in ("quarter", "1/4"):
+            return 0.25
+        return parse_repeat_token(token)
 
-    # 5. Standalone double / half / quarter repeat words (ensure no preceding digits or operators)
-    if re.search(r'(?<!\d)(?<!\+)\bdouble\s*(?:repeat|rpeat|chaker|chakkar)?\b', t, re.I):
+    # 5. Standalone double / half / quarter repeat words:
+    # Explicit 'double repeat' only - standalone 'double' or 'double head' is a machine head tag, NOT repeat multiplier!
+    if re.search(r'(?<!\d)(?<!\+)\bdouble\s+(?:repeat|rpeat|chaker|chakkar)\b', t, re.I):
         return 2.0
-    if re.search(r'(?<!\d)(?<!\+)\bhalf\s*(?:repeat|rpeat|chaker|chakkar)?\b', t, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t, re.I):
         return 0.5
-    if re.search(r'(?<!\d)(?<!\+)\bquarter\s*(?:repeat|rpeat|chaker|chakkar)?\b', t, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\b(?:quarter|0\.25)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t, re.I):
         return 0.25
 
     return 1.0
@@ -102,22 +118,22 @@ def extract_part_attributes(name: str, repeat: float = 1.0, width_mm: float = 0.
     size_m = re.search(r'[\[\(\{]\s*([sml])\s*[\]\)\}]', target, re.I)
     size_tag = size_m.group(1).upper() if size_m else None
 
-    # 2. Head tag in brackets or word: (9 H), [9 H], (4 Head), 9H, 4H, 14H
-    head_m = re.search(r'[\[\(\{]\s*(\d+)\s*(?:h|head|heads)\b', target, re.I)
+    # 2. Head tag in brackets or word: (9 H), [9 H], (4 Head), 9H, 4H, 14H, 4-Head
+    head_m = re.search(r'[\[\(\{]\s*(\d+)[\s-]*(?:h|head|heads)\b', target, re.I)
     if not head_m:
-        head_m = re.search(r'\b(\d+)\s*(?:h|head|heads)\b', target, re.I)
+        head_m = re.search(r'\b(\d+)[\s-]*(?:h|head|heads)\b', target, re.I)
     tag_heads = int(head_m.group(1)) if head_m else None
 
     is_size_split = bool(size_tag)
-    # Multi-color repeat tag: heads between 2 and 12 (not half heads 14/15)
+    # Multi-color repeat tag: heads between 2 and 12 (not half heads 14/15/16)
     is_multi_color_repeat = bool(tag_heads and tag_heads in range(2, 13) and not is_size_split)
 
-    # Double repeat / Double Head: width > 450mm, 2 R, 14H, 15H, 'double', or size split (S, M, L)
+    # Double repeat / Double Head: width > 450mm, 2 R, 14H, 15H, 16H, 'double', 'DH', 'D/H', or size split (S, M, L)
     is_double_repeat = (
         (repeat >= 2.0) or
         (width_mm > DOUBLE_HEAD_WIDTH_THRESHOLD_MM) or
         is_size_split or
-        bool(re.search(r'\b(double|14\s*h|14\s*head|15\s*h|15\s*head)\b', target, re.I))
+        bool(re.search(r'\b(double[\s-]*heads?|double|d[\s/_-]*h|12[\s-]*h(?:ead)?|14[\s-]*h(?:ead)?|15[\s-]*h(?:ead)?|16[\s-]*h(?:ead)?|18[\s-]*h(?:ead)?)\b', target, re.I))
     )
 
     return {
@@ -198,6 +214,78 @@ def extract_dual_shade(raw_code: str, raw_name: str) -> tuple[str, str, str | No
     return raw_c, raw_n or raw_c, None
 
 
+def extract_stop_sequence_phases(full_text: str, total_thread_m: float, total_stitches: int) -> tuple[list[dict], list[dict], float]:
+    """
+    Extracts Stop Sequence table entries from Wilcom text and groups them into phases
+    when 'Stop' commands are present.
+    Returns: (stops_data, phases, avg_stitch_length_mm)
+    """
+    stops_data = []
+    phases = []
+
+    avg_stitch_length_mm = round((total_thread_m * 1000.0) / max(1, total_stitches), 1) if (total_thread_m > 0 and total_stitches > 0) else 5.0
+
+    stop_seq_m = re.search(r'Stop Sequence:?\s*(.*?)(?:Sequins:|Thread usage:|\Z)', full_text, re.DOTALL | re.I)
+    if not stop_seq_m:
+        return stops_data, phases, avg_stitch_length_mm
+
+    stop_text = stop_seq_m.group(1)
+    pat = re.compile(r'^\s*(\d+)[\.\)]?\s+([\d,]+)\s+(.+?)(?=\n\s*\d+[\.\)]?\s+[\d,]+|\n\s*Sequins|\n\s*Thread usage|\Z)', re.MULTILINE | re.DOTALL)
+    for sm in pat.finditer(stop_text):
+        s_idx = int(sm.group(1))
+        s_st = int(sm.group(2).replace(",", ""))
+        s_rest = sm.group(3).strip()
+        s_tokens = s_rest.split()
+        s_code = s_tokens[0] if s_tokens else ""
+        s_name = " ".join(s_tokens[1:]) if len(s_tokens) > 1 else s_code
+        is_stop_cmd = bool(
+            (s_tokens and s_tokens[0].lower().strip("[]():!.,") in ("stop", "pause")) or
+            re.match(r'^\s*(stop|pause)\b', s_rest, re.I)
+        )
+        stops_data.append({
+            "stop_num": s_idx,
+            "stitches": s_st,
+            "code": s_code,
+            "name": s_name,
+            "is_stop_cmd": is_stop_cmd,
+            "raw": s_rest
+        })
+
+    if any(s.get("is_stop_cmd") for s in stops_data):
+        curr_phase = {
+            "phase_num": 1,
+            "uid": f"ph_1_{stops_data[0]['stop_num'] if stops_data else 1}",
+            "stops": [],
+            "total_stitches": 0,
+            "block_size": 4,
+            "selected_heads": [1],
+            "start_stop": stops_data[0]["stop_num"] if stops_data else 1,
+            "end_stop": 1
+        }
+        for s in stops_data:
+            if s["is_stop_cmd"] and curr_phase["stops"]:
+                curr_phase["end_stop"] = curr_phase["stops"][-1]["stop_num"]
+                phases.append(curr_phase)
+                curr_phase = {
+                    "phase_num": len(phases) + 1,
+                    "uid": f"ph_{len(phases) + 1}_{s['stop_num']}",
+                    "stops": [s],
+                    "total_stitches": s["stitches"],
+                    "block_size": 4,
+                    "selected_heads": [1],
+                    "start_stop": s["stop_num"],
+                    "end_stop": s["stop_num"]
+                }
+            else:
+                curr_phase["stops"].append(s)
+                curr_phase["total_stitches"] += s["stitches"]
+                curr_phase["end_stop"] = s["stop_num"]
+        if curr_phase["stops"]:
+            phases.append(curr_phase)
+
+    return stops_data, phases, avg_stitch_length_mm
+
+
 def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
     """Extracts raw text, stitches, dimensions, and thread table from a single PDF page."""
     words = p.extract_words()
@@ -242,6 +330,8 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
             total_bobbin_m = raw_b * YARDS_TO_METERS
         else:
             total_bobbin_m = raw_b
+    elif stitches > 0:
+        total_bobbin_m = round((stitches / 1000.0) * 3.5, 1)
 
     # Thread Usage (Total Thread)
     tu_m = re.search(r'(?:Thread usage|Total thread|Thread):\s*([\d,]+(?:\.\d+)?)\s*(m|ft|feet|yd|yards)?', full_text, re.I)
@@ -400,6 +490,9 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
     if total_thread_m == 0.0 and thread_colors:
         total_thread_m = round(sum(tc["length_m"] for tc in thread_colors), 2)
 
+    # Extract Stop Sequence & Multi-Head Phases
+    stops_data, phases, avg_stitch_length_mm = extract_stop_sequence_phases(full_text, total_thread_m, stitches)
+
     return {
         "design_name": design_name,
         "stitches": stitches,
@@ -417,7 +510,10 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
         "is_size_split": attrs["is_size_split"],
         "is_multi_color_repeat": attrs["is_multi_color_repeat"],
         "sequins_total": sequins_total,
-        "thread_colors": thread_colors
+        "thread_colors": thread_colors,
+        "stops_data": stops_data,
+        "phases": phases,
+        "avg_stitch_length_mm": avg_stitch_length_mm
     }
 
 
@@ -484,6 +580,9 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
                     "thread_unit": pdata.get("thread_unit", "m"),
                     "sequins_total": pdata["sequins_total"],
                     "thread_colors": list(pdata["thread_colors"]),
+                    "stops_data": pdata.get("stops_data", []),
+                    "phases": pdata.get("phases", []),
+                    "avg_stitch_length_mm": pdata.get("avg_stitch_length_mm", 5.0),
                     "is_image": False,
                     "page_number": page_idx + 1
                 }
@@ -502,6 +601,51 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
                         current_part["total_thread_m"] = pdata["total_thread_m"]
                     if pdata["sequins_total"] > 0 and current_part["sequins_total"] == 0:
                         current_part["sequins_total"] = pdata["sequins_total"]
+                    if pdata.get("stops_data"):
+                        if not current_part.get("stops_data"):
+                            current_part["stops_data"] = list(pdata["stops_data"])
+                            current_part["phases"] = list(pdata.get("phases", []))
+                            current_part["avg_stitch_length_mm"] = pdata.get("avg_stitch_length_mm", 5.0)
+                        else:
+                            ex_s_nums = {s["stop_num"] for s in current_part["stops_data"]}
+                            new_stops = [s for s in pdata["stops_data"] if s["stop_num"] not in ex_s_nums]
+                            if new_stops:
+                                current_part["stops_data"].extend(new_stops)
+                                current_part["stops_data"].sort(key=lambda x: x["stop_num"])
+                                if any(s.get("is_stop_cmd") for s in current_part["stops_data"]):
+                                    all_stops = current_part["stops_data"]
+                                    merged_phases = []
+                                    curr_phase = {
+                                        "phase_num": 1,
+                                        "uid": f"ph_1_{all_stops[0]['stop_num']}",
+                                        "stops": [],
+                                        "total_stitches": 0,
+                                        "block_size": 4,
+                                        "selected_heads": [1],
+                                        "start_stop": all_stops[0]["stop_num"],
+                                        "end_stop": 1
+                                    }
+                                    for s in all_stops:
+                                        if s["is_stop_cmd"] and curr_phase["stops"]:
+                                            curr_phase["end_stop"] = curr_phase["stops"][-1]["stop_num"]
+                                            merged_phases.append(curr_phase)
+                                            curr_phase = {
+                                                "phase_num": len(merged_phases) + 1,
+                                                "uid": f"ph_{len(merged_phases) + 1}_{s['stop_num']}",
+                                                "stops": [s],
+                                                "total_stitches": s["stitches"],
+                                                "block_size": 4,
+                                                "selected_heads": [1],
+                                                "start_stop": s["stop_num"],
+                                                "end_stop": s["stop_num"]
+                                            }
+                                        else:
+                                            curr_phase["stops"].append(s)
+                                            curr_phase["total_stitches"] += s["stitches"]
+                                            curr_phase["end_stop"] = s["stop_num"]
+                                    if curr_phase["stops"]:
+                                        merged_phases.append(curr_phase)
+                                    current_part["phases"] = merged_phases
                 else:
                     p_name = pdata["design_name"] or f"{clean_name.replace('.pdf', '')}_P{page_idx+1}"
                     current_part = {
@@ -523,12 +667,31 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
                         "thread_unit": pdata.get("thread_unit", "m"),
                         "sequins_total": pdata["sequins_total"],
                         "thread_colors": list(pdata["thread_colors"]),
+                        "stops_data": pdata.get("stops_data", []),
+                        "phases": pdata.get("phases", []),
+                        "avg_stitch_length_mm": pdata.get("avg_stitch_length_mm", 5.0),
                         "is_image": False,
                         "page_number": page_idx + 1
                     }
 
         if current_part is not None:
             parts_list.append(current_part)
+
+        if not parts_list:
+            # Fallback for Scanned / Image-only PDFs: render page 1 and run OCR
+            try:
+                import pypdfium2 as pdfium
+                pdf_doc = pdfium.PdfDocument(io.BytesIO(file_bytes))
+                if len(pdf_doc) > 0:
+                    page0 = pdf_doc[0]
+                    pil_img = page0.render(scale=2.0).to_pil()
+                    img_buf = io.BytesIO()
+                    pil_img.save(img_buf, format="JPEG", quality=90)
+                    img_part = parse_image_part(img_buf.getvalue(), clean_name)
+                    if img_part:
+                        parts_list.append(img_part)
+            except Exception:
+                pass
 
         if not parts_list:
             raise ValueError("PDF se koi design ya stitches read nahi ho sakay.")
@@ -674,6 +837,9 @@ def parse_image_part(file_bytes: bytes, filename: str) -> dict:
         "sequins_total": 0,
         "color_preset": "2_colors",
         "thread_colors": update_image_thread_colors(default_st, "2_colors"),
+        "stops_data": [],
+        "phases": [],
+        "avg_stitch_length_mm": 4.8,
         "is_image": True,
         "image_bytes": file_bytes,
         "image_size": (width, height)

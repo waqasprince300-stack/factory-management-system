@@ -35,36 +35,51 @@ from core.parser import extract_dual_shade
 def is_same_color(code: str, name: str) -> bool:
     """
     Identifies if a thread color is tone-on-tone / base matching.
-    Matches: 'same', 'sane', 'same up', 'same lite', 'same light', 'same dark', 'matching', 'base', 'tone'.
+    Matches: 'same', 'sane', 'self', 'ground', 'same up', 'same lite', 'same light', 'same dark', 'matching', 'base', 'tone'.
     """
     text = f"{code} {name}".lower()
-    pattern = r'\b(same|sane|same\s*up|same\s*lite|same\s*light|same\s*dark|same\s*\d+|matching|base\s*match|tone)\b'
+    pattern = r'\b(same|sane|self|ground|same\s*up|same\s*lite|same\s*light|same\s*dark|same\s*\d+|matching|base\s*match|tone)\b'
     return bool(re.search(pattern, text, re.I))
 
 
 def is_boring_tool(code: str, name: str) -> bool:
     """
     Identifies if a needle is a boring knife rather than thread.
-    Matches: 'bor', 'boring', 'borer', 'churi', 'knife', 'eyelet', 'punch', 'cutter'.
+    Matches: 'bor', 'bore', 'boring', 'borer', 'churi', 'knife', 'eyelet', 'punch', 'cutter'.
     """
     text = f"{code} {name}".lower()
-    return bool(re.search(r'\b(bor|boring|borer|churi|chori|knife|eyelet|punch|cutter)\b', text, re.I))
+    return bool(re.search(r'\b(bor|bore|boring|borer|churi|chori|knife|eyelet|punch|cutter)\b', text, re.I))
 
 
-def get_part_mode_options(machine_heads: int = DEFAULT_MACHINE_HEADS, base_colors: int = 6) -> dict:
+def get_part_mode_options(
+    machine_heads: int = DEFAULT_MACHINE_HEADS,
+    base_colors: int = 6,
+    has_phases: bool = False,
+    phase_heads: float = 0.0
+) -> dict:
     half_h = max(1, machine_heads // 2)
+    quarter_h = max(1, machine_heads // 4)
+    third_h = max(1, machine_heads // 3)
     nine_h = round(machine_heads / 3)
     four_h = round(machine_heads / max(1, base_colors))
 
-    return {
+    res = {}
+    if has_phases:
+        p_hd = f"{round(phase_heads, 1):g}H Active" if phase_heads > 0 else "Enable"
+        res["multi_phase"] = f"🔀 Multi-Phase Stop Working ({p_hd})"
+
+    res.update({
         "1_rep_all": f"1 Repeat — Saray Head ({machine_heads}H)",
         "1_rep_half": f"1 Repeat — Half Head / Double Head ({half_h}H)",
+        "head_4_work": f"1 Repeat — 4-Head Working (1 Chalta 3 Band, {quarter_h}H)",
+        "head_3_work": f"1 Repeat — 3-Head Working (1 Chalta 2 Band, {third_h}H)",
         "half_rep_all": f"Half Repeat — 2 Colors Saray Head ({half_h}H)",
         "half_rep_half": f"Half Repeat — 2 Colors Half Head ({max(1, half_h // 2)}H)",
         "head_9": f"9 Head — 3 Colors / Frame (~{nine_h}H)",
         "head_4": f"4 Head — Base Colors / Frame (~{four_h}H)",
         "custom": "Custom Setting (Apni Marzi)"
-    }
+    })
+    return res
 
 
 def compute_part_heads_config(
@@ -81,35 +96,50 @@ def compute_part_heads_config(
     half_h = max(1, def_h // 2)
     quarter_h = max(1, def_h // 4)
 
+    rep = float(part_d.get("repeat", repeat if repeat and repeat > 0 else 1.0))
+    has_compound = bool(re.search(r'\d\s*(?:\+|\band\b|\s)\s*(?:half|1/2)', target, re.I))
+    is_half_rep = (abs(rep - 0.5) < 0.05) or (
+        not has_compound and bool(re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)[\s-]*(?:r|repeat|rep)?\b', target, re.I))
+    )
+    if is_half_rep and rep >= 0.9 and not part_d.get("_manual_repeat"):
+        rep = 0.5
+
     mode = part_d.get("mode")
-    if not mode or not part_d.get("_manual_mode"):
-        head_m = re.search(r'[\[\(\{]\s*(\d+)\s*(?:h|head|heads)\b', target, re.I) or re.search(r'\b(\d+)\s*(?:h|head|heads)\b', target, re.I)
+    if not mode:
+        head_m = re.search(r'[\[\(\{]\s*(\d+)[\s-]*(?:h|head|heads)\b', target, re.I) or re.search(r'\b(\d+)[\s-]*(?:h|head|heads)\b', target, re.I)
         detected_heads = int(head_m.group(1)) if head_m else None
 
-        is_quarter = bool(re.search(r'\b(quarter|4\s*time|7\s*h)\b', target, re.I))
-        is_half_rep = (abs(repeat - 0.5) < 0.05) or (
-            repeat < 0.9 and bool(re.search(r'(?<!\d)(?<!\+)\bhalf\b', target, re.I))
+        is_quarter = bool(
+            (abs(rep - 0.25) < 0.05) or
+            (detected_heads and detected_heads == quarter_h) or
+            (part_d.get('heads') and int(part_d['heads']) == quarter_h) or
+            re.search(r'\b(quarter|1/4|4[\s-]*times?|7[\s-]*h(?:ead)?|8[\s-]*h(?:ead)?)\b', target, re.I)
         )
-        is_half_head = bool(re.search(r'\b(14\s*h|14\s*head|15\s*h|15\s*head|half\s*head|half\s*heads|double\s*head)\b', target, re.I))
+        is_half_head = bool(
+            (detected_heads and detected_heads == half_h) or
+            (part_d.get('heads') and int(part_d['heads']) == half_h) or
+            re.search(r'\b(half[\s-]*heads?|double[\s-]*heads?|double|d[\s/_-]*h|12[\s-]*h(?:ead)?|14[\s-]*h(?:ead)?|15[\s-]*h(?:ead)?|16[\s-]*h(?:ead)?|18[\s-]*h(?:ead)?)\b', target, re.I)
+        )
 
         width_val = float(part_d.get("width_mm") or 0.0)
         is_double_head_by_width = (width_val > DOUBLE_HEAD_WIDTH_THRESHOLD_MM)
-        is_two_color_frame = bool(re.search(r'\b(2\s*clr|2\s*color|2\s*shade)\b', target, re.I))
+        is_two_color_frame = bool(re.search(r'\b2[\s-]*(?:clr|color|colours|shade)s?\b', target, re.I))
 
-        if detected_heads == 4 or bool(re.search(r'\b4\s*h(?:ead)?\b', target, re.I)):
-            mode = "head_4"
-        elif detected_heads == 9 or bool(re.search(r'\b9\s*h(?:ead)?\b', target, re.I)):
-            mode = "head_9"
-        elif is_two_color_frame and (is_quarter or (part_d.get("heads") and int(part_d["heads"]) <= quarter_h)):
+        # Prioritize 2-Color Half Repeat modes so multi-color framing is never superseded by quarter head
+        if (is_two_color_frame or is_half_rep) and (is_quarter or is_half_head or is_double_head_by_width or (part_d.get("heads") and int(part_d["heads"]) <= quarter_h)):
             mode = "half_rep_half"
-        elif is_two_color_frame:
+        elif is_two_color_frame or is_half_rep:
             mode = "half_rep_all"
+        elif detected_heads == 4 or bool(re.search(r'\b4[\s-]*h(?:ead)?\b', target, re.I)) or is_quarter:
+            mode = "head_4_work"
+        elif detected_heads == 3 or bool(re.search(r'\b3[\s-]*h(?:ead)?\b', target, re.I)):
+            mode = "head_3_work"
+        elif detected_heads == 9 or bool(re.search(r'\b9[\s-]*h(?:ead)?\b', target, re.I)):
+            mode = "head_9"
         elif is_half_head or is_double_head_by_width or (part_d.get("heads") and int(part_d["heads"]) <= half_h):
             mode = "1_rep_half"
         else:
             mode = "1_rep_all"
-
-    rep = float(part_d.get("repeat", repeat if repeat and repeat > 0 else 1.0))
 
     if mode == "1_rep_all":
         h = def_h
@@ -124,8 +154,8 @@ def compute_part_heads_config(
     elif mode == "1_rep_half":
         h = half_h
         thread_h = float(half_h)
-        rate_mult = rep * 1.0  # Party pays full double head stitches rate
-        dhaaga_mult = rep * (half_h / float(def_h))  # Only active 15 heads consume thread (half dhaaga)
+        rate_mult = rep * 2.0  # Party pays full double head stitches rate (2 head payment)
+        dhaaga_mult = rep * 1.0  # Only active 15 heads consume thread (1 head thread)
         width_val = float(part_d.get("width_mm") or 0.0)
         if width_val > DOUBLE_HEAD_WIDTH_THRESHOLD_MM:
             badge = f"{rep:g}R · Double Head ({half_h}H)"
@@ -134,6 +164,37 @@ def compute_part_heads_config(
             badge = f"{rep:g}R · Half Head ({half_h}H)"
             desc = f"{rep:g} Repeat — Half Head ({half_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
         badge_type = "double"
+        colors_in_rep = 1
+
+    elif mode == "head_4_work":
+        h = quarter_h
+        thread_h = float(quarter_h)
+        rate_mult = rep * 1.0  # Party pays full stitches
+        dhaaga_mult = rep * (quarter_h / float(def_h))  # 1/4th dhaaga
+        badge = f"{rep:g}R · 4-Head ({quarter_h}H)"
+        badge_type = "double"
+        desc = f"{rep:g} Repeat — 4-Head Working ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
+        colors_in_rep = 1
+
+    elif mode == "head_3_work":
+        third_h = max(1, def_h // 3)
+        h = third_h
+        thread_h = float(third_h)
+        rate_mult = rep * 1.0  # Party pays full stitches
+        dhaaga_mult = rep * (third_h / float(def_h))  # 1/3rd dhaaga
+        badge = f"{rep:g}R · 3-Head ({third_h}H)"
+        badge_type = "double"
+        desc = f"{rep:g} Repeat — 3-Head Working ({third_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
+        colors_in_rep = 1
+
+    elif mode == "multi_phase":
+        h = quarter_h
+        thread_h = float(quarter_h)
+        rate_mult = rep * 1.0  # Party pays full stitches
+        dhaaga_mult = rep * (quarter_h / float(def_h))
+        badge = f"{rep:g}R · Multi-Phase ({quarter_h}H)"
+        badge_type = "double"
+        desc = f"{rep:g} Repeat — Multi-Phase Stop Working ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
         colors_in_rep = 1
 
     elif mode == "half_rep_all":
@@ -149,8 +210,8 @@ def compute_part_heads_config(
     elif mode == "half_rep_half":
         h = quarter_h
         thread_h = float(quarter_h)
-        rate_mult = rep * 1.0
-        dhaaga_mult = rep * (quarter_h / float(def_h))
+        rate_mult = rep * 2.0  # Half repeat with double head = stitches * 1 (rep=0.5 * 2)
+        dhaaga_mult = rep * 1.0  # 1 suit takes half repeat thread
         badge = f"{rep:g}R · 2 Clr Half Head ({quarter_h}H)"
         badge_type = "double"
         desc = f"{rep:g} Repeat — 2 Colors Half Head ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
@@ -189,6 +250,38 @@ def compute_part_heads_config(
         desc = f"{rep:g} Repeat — Custom {h} Heads"
         colors_in_rep = max(1, round(def_h / float(max(1, h))))
 
+    # Multi-Head Phase Configuration (Heads Ticks per Stop Phase)
+    phases = part_d.get("phases", [])
+    if phases and any(ph.get("selected_heads") for ph in phases):
+        tot_phase_st = sum(ph.get("total_stitches", 0) for ph in phases) or 1
+        w_dhaaga_sum = 0.0
+        w_thread_heads = 0.0
+        def_m_heads = float(max(1, def_h))
+
+        for ph in phases:
+            ph_st = float(ph.get("total_stitches", 0))
+            b_size = max(1, int(ph.get("block_size", 4)))
+            sel = ph.get("selected_heads") or [1]
+            ph_active_heads = def_m_heads * (len(sel) / float(b_size))
+            ph_head_ratio = ph_active_heads / def_m_heads
+
+            weight = ph_st / float(tot_phase_st)
+            w_dhaaga_sum += weight * ph_head_ratio
+            w_thread_heads += weight * ph_active_heads
+
+            ph["active_heads"] = ph_active_heads
+            ph["head_ratio"] = ph_head_ratio
+
+        eff_dhaaga_mult = w_dhaaga_sum * rep
+        eff_thread_heads = w_thread_heads
+        mode = "multi_phase"
+        thread_h = eff_thread_heads
+        h = max(1, round(eff_thread_heads))
+        dhaaga_mult = eff_dhaaga_mult
+        badge = f"{rep:g}R · Multi-Phase ({round(eff_thread_heads, 1):g}H)"
+        badge_type = "double"
+        desc = f"{rep:g} Repeat — Multi-Phase Stop Working ({round(eff_thread_heads, 1):g} Active Heads: Dhaaga × {dhaaga_mult:.3f})"
+
     return {
         "mode": mode,
         "repeat": rep,
@@ -221,7 +314,7 @@ def aggregate_suit_parts(
         p_rep = float(p.get("repeat", 1.0))
 
         cfg = compute_part_heads_config(
-            f"{p.get('design_name', '')} {p.get('file_name', '')}",
+            f"{p.get('design_name', '')} {p.get('file_name') or p.get('filename', '')}",
             p_rep,
             default_heads,
             base_colors,
@@ -231,6 +324,35 @@ def aggregate_suit_parts(
 
         rate_mult = cfg["rate_st_mult"]
         dhaaga_mult = cfg.get("dhaaga_mult", rate_mult)
+
+        # Multi-Head Phase Configuration (Heads Ticks per Stop Phase)
+        phases = p.get("phases", [])
+        if phases and any(ph.get("selected_heads") for ph in phases):
+            tot_phase_st = sum(ph.get("total_stitches", 0) for ph in phases) or 1
+            w_dhaaga_sum = 0.0
+            w_thread_heads = 0.0
+            def_m_heads = float(max(1, default_heads))
+
+            for ph in phases:
+                ph_st = float(ph.get("total_stitches", 0))
+                b_size = max(1, int(ph.get("block_size", 4)))
+                sel = ph.get("selected_heads") or [1]
+                ph_active_heads = def_m_heads * (len(sel) / float(b_size))
+                ph_head_ratio = ph_active_heads / def_m_heads
+
+                weight = ph_st / float(tot_phase_st)
+                w_dhaaga_sum += weight * ph_head_ratio
+                w_thread_heads += weight * ph_active_heads
+
+                ph["active_heads"] = ph_active_heads
+                ph["head_ratio"] = ph_head_ratio
+
+            eff_dhaaga_mult = w_dhaaga_sum * p_rep
+            eff_thread_heads = w_thread_heads
+            cfg["thread_heads"] = eff_thread_heads
+            cfg["dhaaga_mult"] = eff_dhaaga_mult
+            dhaaga_mult = eff_dhaaga_mult
+
         total_suit_stitches += int(round(st_single * rate_mult))
         total_suit_sequins += int(round(sq_single * rate_mult))
         total_suit_bobbin_m += bob_single * dhaaga_mult
@@ -255,7 +377,7 @@ def aggregate_suit_parts(
                     tc["check_code"] = check_c
 
             part_suit_m = length_single * dhaaga_mult
-            part_frame_m = length_single * cfg["thread_heads"] * cfg["repeat"]
+            part_frame_m = length_single * cfg["thread_heads"]
 
             norm_code = re.sub(r'\s+', ' ', raw_code).strip()
             norm_name = re.sub(r'\s+', ' ', raw_name).strip() or norm_code
@@ -459,7 +581,7 @@ def calculate_full_production(
             p_st = int(round(p.get("stitches", 0)))
             p_rep = float(p.get("repeat", 1.0))
             cfg = p.get("cfg") or compute_part_heads_config(
-                f"{p.get('design_name', '')} {p.get('file_name', '')}",
+                f"{p.get('design_name', '')} {p.get('file_name') or p.get('filename', '')}",
                 p_rep,
                 machine_heads,
                 base_colors_count,
@@ -472,11 +594,31 @@ def calculate_full_production(
             c_in_rep = max(1, cfg.get("colors_in_rep", 1))
 
             part_heads = max(1, int(cfg.get("heads", def_h)))
+            half_h = max(1, def_h // 2)
+            quarter_h = max(1, def_h // 4)
+            third_h = max(1, def_h // 3)
+
+            # Active frame heads stitching on machine in 1 frame across all colors:
+            if mode in ("half_rep_all", "head_9", "head_4"):
+                active_frame_heads = float(def_h)
+            elif mode in ("1_rep_half", "half_rep_half"):
+                active_frame_heads = float(half_h)
+            elif mode == "head_4_work":
+                active_frame_heads = float(quarter_h)
+            elif mode == "head_3_work":
+                active_frame_heads = float(third_h)
+            elif mode == "custom":
+                active_frame_heads = float(max(1, part_heads))
+            else:
+                active_frame_heads = float(def_h)
+
             # Factory Floor Machine Repeats:
-            # Har color par design p_rep baar chalta hai (divided by c_in_rep colors per frame)
-            # 1 Lot me machine repeats = p_rep * (b_count / float(c_in_rep))
-            # Kul Order me machine repeats = (1 Lot repeats) * lots_count
-            p_lot_rep = p_rep * (b_count / float(c_in_rep))
+            # 1 Lot total garments = def_h * b_count
+            # Garments produced per frame = active_frame_heads
+            # In multi-color frames (e.g. half_rep_all, 2 colors/frame):
+            # Machine runs full physical frame covering c_in_rep colors simultaneously.
+            floor_rep_mult = (p_rep * c_in_rep) if c_in_rep > 1 else p_rep
+            p_lot_rep = round((def_h * b_count / float(active_frame_heads)) * floor_rep_mult, 1)
             p_runs = max(1, int(round(p_lot_rep * float(lots_count)))) if (p_rep > 0 and num_pieces > 0) else 0
             p_runs_clr = round(p_runs / float(b_count), 1) if b_count > 0 else p_runs
 
@@ -521,12 +663,12 @@ def calculate_full_production(
 
     # 2. Bobbin (Khicha) in Grams & Cones
     grand_stitches = total_suit_stitches * num_pieces
-    bobbin_grams = round((grand_stitches / 1_000_000.0) * DEFAULT_BOBBIN_GRAMS_PER_MILLION_STITCHES, 0)
-    bobbin_kg = round(bobbin_grams / 1000.0, 2)
     order_bobbin_m = float(total_suit_bobbin_m) * num_pieces * waste_mult
     if order_bobbin_m <= 0 and grand_stitches > 0:
         # Standard factory estimate: ~3.5 meters bobbin per 1,000 stitches
         order_bobbin_m = (grand_stitches / 1000.0) * 3.5 * waste_mult
+    bobbin_grams = round((order_bobbin_m / 3500.0) * DEFAULT_BOBBIN_GRAMS_PER_MILLION_STITCHES, 0)
+    bobbin_kg = round(bobbin_grams / 1000.0, 2)
     b_cap = max(100.0, float(bobbin_cone_capacity_val))
     bobbin_cones = math.ceil(order_bobbin_m / b_cap) if order_bobbin_m > 0 else 0
     bobbin_cost_order = bobbin_cones * DEFAULT_BOBBIN_CONE_PRICE
@@ -545,7 +687,7 @@ def calculate_full_production(
             tooling = "Resham (Viscose)"
             if any(w in f"{code_str} {desc_str}".lower() for w in ["tilla", "sona", "chandi", "zari", "gold"]):
                 tooling = "Tilla (Metallic)"
-            elif any(w in f"{code_str} {desc_str}".lower() for w in ["bor", "boring", "churi", "knife"]):
+            elif is_boring_tool(code_str, desc_str):
                 tooling = "Boring Knife"
             elif any(w in f"{code_str} {desc_str}".lower() for w in ["sitara", "sequin"]):
                 tooling = "Sitara (Sequin)"

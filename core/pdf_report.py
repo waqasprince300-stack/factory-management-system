@@ -16,6 +16,13 @@ from reportlab.platypus import (
     KeepTogether
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from xml.sax.saxutils import escape as xml_escape
+
+
+def _safe_xml(val) -> str:
+    if val is None:
+        return ""
+    return xml_escape(str(val))
 
 
 def generate_job_card_pdf(
@@ -137,9 +144,10 @@ def generate_job_card_pdf(
     elements.append(Spacer(1, 6))
 
     # Order Meta Table (3 columns x 3 rows)
+    safe_dn = _safe_xml(design_name)
     info_data = [
         [
-            Paragraph(f"<b>Design / Suit:</b> {design_name}", bold_meta),
+            Paragraph(f"<b>Design / Suit:</b> {safe_dn}", bold_meta),
             Paragraph(f"<b>Order Qty:</b> {num_pieces} Suits ({lots_count:g} Lots)", bold_meta),
             Paragraph(f"<b>Machine:</b> {machine_heads} Heads", bold_meta)
         ],
@@ -181,8 +189,8 @@ def generate_job_card_pdf(
     p_rows = [parts_header]
     for p in parts_data:
         p_rows.append([
-            Paragraph(str(p.get("name", "")), table_body_bold),
-            Paragraph(str(p.get("setting", "")), table_body),
+            Paragraph(_safe_xml(p.get("name", "")), table_body_bold),
+            Paragraph(_safe_xml(p.get("setting", "")), table_body),
             Paragraph(f"{int(p.get('wilcom_st', 0)):,}", table_body),
             Paragraph(f"{float(p.get('repeat', 1.0)):g}", table_body),
             Paragraph(f"{int(p.get('suit_st', 0)):,}", table_body_bold),
@@ -216,11 +224,14 @@ def generate_job_card_pdf(
     ]
     d_rows = [dhaaga_header]
     for d in cones_data:
+        p_desc = _safe_xml(d.get('desc', ''))
+        p_code = _safe_xml(d.get('code', ''))
+        p_type = _safe_xml(d.get('type', ''))
         d_rows.append([
             Paragraph(f"N# {d.get('needle', '')}", table_body),
-            Paragraph(str(d.get('code', '')), table_body_bold),
-            Paragraph(str(d.get('desc', '')), table_body),
-            Paragraph(str(d.get('type', '')), table_body),
+            Paragraph(p_code, table_body_bold),
+            Paragraph(p_desc, table_body),
+            Paragraph(p_type, table_body),
             Paragraph(f"{float(d.get('suit_m', 0.0)):,.1f}m", table_body),
             Paragraph(f"<b>{d.get('cones', 0)} Cones</b>", table_body_bold)
         ])
@@ -242,7 +253,7 @@ def generate_job_card_pdf(
     # Material Summary Bar (Dhaaga + Bobbin + Bukram)
     mat_parts = [f"<b>Kul Dhaaga Cones:</b> {total_order_cones} Cones"]
     if bobbin_data:
-        b_clr = bobbin_data.get("color", "White")
+        b_clr = _safe_xml(bobbin_data.get("color", "White"))
         b_cones = bobbin_data.get("cones", 0)
         b_kg = bobbin_data.get("kg", 0.0)
         b_txt = f"<b>Bobbin ({b_clr}):</b> {b_cones} Cones"

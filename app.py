@@ -1151,7 +1151,7 @@ with sp3:
                 "Kul Lots (LOTS)",
                 min_value=0.5,
                 max_value=50.0,
-                value=float(st.session_state.saved_lots),
+                value=max(0.5, min(50.0, float(st.session_state.saved_lots))),
                 step=0.5,
                 help=f"1 Lot = {pieces_per_lot} Suits ({base_colors_count} Shades × {machine_heads}H)"
             )
@@ -1164,10 +1164,13 @@ with sp3:
                 "Kul Suits (SUITS)",
                 min_value=1,
                 max_value=100000,
-                value=int(round(pieces_per_lot * st.session_state.saved_lots)),
-                step=machine_heads
+                value=max(1, min(100000, int(round(pieces_per_lot * float(st.session_state.saved_lots))))),
+                step=max(1, machine_heads)
             )
             lots_count = round(num_pieces / pieces_per_lot, 2)
+            if abs(lots_count - float(st.session_state.saved_lots)) > 0.001:
+                st.session_state.saved_lots = lots_count
+                st.query_params["lots"] = f"{lots_count:g}"
 
 with sp4:
     stitch_rate = st.number_input(
@@ -1234,7 +1237,7 @@ if uploaded_files:
                 st.session_state.suit_design_name = clean_raw
 
         # Feature 1: Auto-detect machine heads from file name if present
-        h_match = re.search(r'(?:[\(\[\{_\s]|^)(20|24|28|30|32|36|40|44|48|56)\s*(?:head|heads|h)\b', fname, re.I)
+        h_match = re.search(r'(?:[\(\[\{_\s]|^)(20|24|28|30|32|36|40|44|48|56)[\s-]*(?:head|heads|h)\b', fname, re.I)
         if h_match and not st.session_state.get("_user_set_heads"):
             auto_heads_val = int(h_match.group(1))
             if auto_heads_val != st.session_state.saved_heads:
@@ -1292,7 +1295,8 @@ with col_p_title:
 with col_p_name:
     if "suit_design_name" not in st.session_state or not st.session_state.suit_design_name:
         first_p = next(iter(st.session_state.parts.values()))
-        auto_dn = first_p.get("design_name") or first_p.get("file_name", "Design").rsplit(".", 1)[0]
+        raw_file_str = first_p.get("file_name") or first_p.get("filename") or "Design"
+        auto_dn = first_p.get("design_name") or raw_file_str.rsplit(".", 1)[0]
         st.session_state.suit_design_name = re.sub(r'[\(\[\{].*?[\)\]\}]', '', auto_dn).strip() or auto_dn.strip()
 
     suit_name_input = st.text_input(
@@ -1351,10 +1355,28 @@ for p_key in part_keys:
     c_in_rep = max(1, cur_cfg.get("colors_in_rep", 1))
 
     # Factory Machine Repeat Calculation:
-    # Har color par design p_rep_factor baar chalta hai:
-    # 1 Lot me machine repeats = p_rep_factor * (base_colors_count / c_in_rep)
-    # Kul Order me machine repeats = (1 Lot repeats) * lots_count
-    p_lot_rep = round(p_rep_factor * (base_colors_count / float(c_in_rep)), 1)
+    def_h = max(1, machine_heads)
+    half_h = max(1, def_h // 2)
+    quarter_h = max(1, def_h // 4)
+    third_h = max(1, def_h // 3)
+    p_heads = max(1, int(cur_cfg.get("heads", def_h)))
+    p_mode = cur_cfg.get("mode", "1_rep_all")
+
+    if p_mode in ("half_rep_all", "head_9", "head_4"):
+        act_frame_h = float(def_h)
+    elif p_mode in ("1_rep_half", "half_rep_half"):
+        act_frame_h = float(half_h)
+    elif p_mode == "head_4_work":
+        act_frame_h = float(quarter_h)
+    elif p_mode == "head_3_work":
+        act_frame_h = float(third_h)
+    elif p_mode == "custom":
+        act_frame_h = float(p_heads)
+    else:
+        act_frame_h = float(def_h)
+
+    floor_rep_mult = (p_rep_factor * c_in_rep) if c_in_rep > 1 else p_rep_factor
+    p_lot_rep = round((def_h * base_colors_count / float(act_frame_h)) * floor_rep_mult, 1)
     p_repeat = max(1, int(round(p_lot_rep * lots_count))) if p_rep_factor > 0 else 0
 
     # Calculate thread usage and dimensions for this part
@@ -1433,10 +1455,12 @@ for p_key in part_keys:
                     p["design_name"] = p_name_val
                     st.rerun()
             with i_col_st:
-                cur_img_st = int(p.get("stitches", 0)) or 60000
-                p_st_val = st.number_input("Stitches (1R)", min_value=500, max_value=5000000, value=cur_img_st, step=1000, key=f"img_st_{p_key}")
+                cur_img_st = max(1, min(5000000, int(p.get("stitches", 0)) or 60000))
+                p_st_val = st.number_input("Stitches (1R)", min_value=1, max_value=5000000, value=cur_img_st, step=1000, key=f"img_st_{p_key}")
                 if p_st_val != p.get("stitches"):
                     p["stitches"] = p_st_val
+                    if len(p.get("phases", [])) == 1:
+                        p["phases"][0]["total_stitches"] = p_st_val
                     tot_top = round((p_st_val / 1000.0) * 4.8, 1)
                     p["total_thread_m"] = tot_top
                     p["total_bobbin_m"] = round((p_st_val / 1000.0) * 3.5, 1)
@@ -1476,16 +1500,45 @@ for p_key in part_keys:
         with c_col1:
             col_m_sel, col_m_rep = st.columns([2.5, 1.3])
             with col_m_sel:
-                current_mode_idx = mode_keys.index(cur_cfg["mode"]) if cur_cfg["mode"] in mode_keys else 0
+                has_active_phases = bool(p.get("phases") and any(ph.get("selected_heads") for ph in p["phases"]))
+                has_available_phases = bool(has_active_phases or p.get("_backup_phases") or p.get("stops_data"))
+                part_mode_options = get_part_mode_options(
+                    machine_heads,
+                    base_colors_count,
+                    has_phases=has_available_phases,
+                    phase_heads=cur_cfg.get("thread_heads", 7.0) if has_active_phases else 0.0
+                )
+                part_mode_keys = list(part_mode_options.keys())
+                current_mode_idx = part_mode_keys.index(cur_cfg["mode"]) if cur_cfg["mode"] in part_mode_keys else 0
                 selected_mode_label = st.selectbox(
                     f"Head Setting ({dname})",
-                    options=[mode_options[k] for k in mode_keys],
+                    options=[part_mode_options[k] for k in part_mode_keys],
                     index=current_mode_idx,
                     key=f"mode_sel_{p_key}",
                     label_visibility="collapsed"
                 )
-                chosen_mode_key = next(k for k, v in mode_options.items() if v == selected_mode_label)
-                if chosen_mode_key != p.get("mode"):
+                chosen_mode_key = next(k for k, v in part_mode_options.items() if v == selected_mode_label)
+                if chosen_mode_key != cur_cfg["mode"]:
+                    if chosen_mode_key != "multi_phase" and p.get("phases"):
+                        p["_backup_phases"] = list(p.get("phases", []))
+                        p["phases"] = []
+                    elif chosen_mode_key == "multi_phase" and not p.get("phases"):
+                        p["phases"] = p.get("_backup_phases") or [{
+                            "phase_num": 1,
+                            "stops": [],
+                            "total_stitches": int(p.get("stitches", 0)),
+                            "block_size": 4,
+                            "selected_heads": [1],
+                            "start_stop": 1,
+                            "end_stop": len(p.get("stops_data", [])) or 1,
+                            "uid": "p_1"
+                        }]
+                    if chosen_mode_key in ("half_rep_all", "half_rep_half"):
+                        if float(p.get("repeat", 1.0)) == 1.0 and not p.get("_manual_repeat"):
+                            p["repeat"] = 0.5
+                    elif cur_cfg["mode"] in ("half_rep_all", "half_rep_half"):
+                        if float(p.get("repeat", 1.0)) == 0.5 and not p.get("_manual_repeat"):
+                            p["repeat"] = 1.0
                     p["mode"] = chosen_mode_key
                     p["_manual_mode"] = True
                     st.rerun()
@@ -1524,7 +1577,7 @@ for p_key in part_keys:
                 rep_lot_label = f"{p_lot_rep:g} R / Lot" if lots_count > 1 else f"{p_repeat} Repeat"
                 rep_sub_label = f"(Kul: {p_repeat} R)" if lots_count > 1 else f"({p_rep_factor:g}R × {base_colors_count} Clr)"
                 st.markdown(f"""<div style="background:var(--bg-surface-elevated); border:1px solid var(--border-main); border-radius:8px; padding:6px 10px; font-size:0.82rem; font-weight:700;">
-<div style="white-space:nowrap;">🧵 Dhaaga Heads: <strong style="color:var(--accent-cyan); font-weight:800;">{cur_cfg['thread_heads']:.1f} Heads</strong></div>
+<div style="white-space:nowrap;">🧵 Dhaaga Heads: <strong style="color:var(--accent-cyan); font-weight:800;">{cur_cfg['thread_heads']:g} Heads</strong></div>
 <div style="white-space:nowrap;">⚡ Machine Repeat: <strong style="color:var(--accent-green); font-weight:800;">{rep_lot_label}</strong> <span style="font-size:0.75rem; color:var(--text-secondary); font-weight:800;">{rep_sub_label}</span></div>
 </div>""", unsafe_allow_html=True)
 
@@ -1547,6 +1600,247 @@ for p_key in part_keys:
             if st.button("🗑️", key=f"del_{p_key}", help=f"Remove {dname}", use_container_width=True):
                 to_delete = p_key
             st.markdown('</div>', unsafe_allow_html=True)
+
+        # ─────────────────────────────────────────────────────────────
+        # Multi-Head Phase & Stop Working Section (Interactive Heads Ticks)
+        # ─────────────────────────────────────────────────────────────
+        part_phases = p.get("phases", [])
+        has_part_phases = bool(part_phases)
+        exp_open = has_part_phases or (p.get("mode") in ["head_4_work", "head_3_work"])
+        exp_title = f"🔀 Multi-Head Phase & Stop Working ({len(part_phases)} Phases Active)" if has_part_phases else "🔀 Multi-Head Phase & Stop Working (Optional / Stop Sequence)"
+
+        with st.expander(exp_title, expanded=exp_open):
+            col_ph_info, col_ph_len = st.columns([2.6, 1.4])
+            with col_ph_info:
+                st.markdown("""<div style="font-size:0.80rem; color:var(--text-secondary); line-height:1.45; padding-top:4px;">
+                ⚙️ <strong>Multi-Head Working System:</strong> Har Stop ke baad select karein ke kaunsa head chalna hai. 
+                <br>• <strong>Party Billing:</strong> Poori file ke stitches count hon gay (Untouched).
+                <br>• <strong>Dhaaga:</strong> Sirf active heads (e.g. 28H par 1 head out of 4 = 7 Heads) ka dhaaga count hoga.
+                </div>""", unsafe_allow_html=True)
+            with col_ph_len:
+                cur_avg_len = float(p.get("avg_stitch_length_mm") or 5.0)
+                new_avg_len = st.number_input(
+                    "Avg Stitch Length (mm)",
+                    min_value=0.5,
+                    max_value=30.0,
+                    value=max(0.5, min(30.0, cur_avg_len)),
+                    step=0.1,
+                    format="%.1f",
+                    key=f"ph_avg_len_{p_key}",
+                    help="Wilcom design ki average stitch length (default Wilcom PDF thread/stitches se calculated hoti hai)"
+                )
+                if abs(new_avg_len - cur_avg_len) > 0.05:
+                    p["avg_stitch_length_mm"] = new_avg_len
+                    p_st_val = float(p.get("stitches", 0))
+                    if p_st_val > 0:
+                        new_tot_m = round((p_st_val * new_avg_len) / 1000.0, 1)
+                        p["total_thread_m"] = new_tot_m
+                        p["raw_thread_usage"] = f"{new_tot_m:.1f}m"
+                        old_m = sum(float(tc.get("length_m", 0.0)) for tc in p.get("thread_colors", []))
+                        if old_m > 0:
+                            ratio_m = new_tot_m / old_m
+                            for tc in p.get("thread_colors", []):
+                                tc["length_m"] = round(float(tc.get("length_m", 0.0)) * ratio_m, 1)
+                                tc["raw_length"] = f"{tc['length_m']:.1f}m"
+                        else:
+                            p["thread_colors"] = update_image_thread_colors(int(p_st_val))
+                    st.rerun()
+
+            if not has_part_phases:
+                st.info("Is part mein Wilcom Stop commands detect nahi huin. Agar aap is design ko 4-Head ya Multi-Head par chalana chahtay hain to neeche button dabayein:")
+                if st.button("➕ Multi-Head Phases Enable Karein", key=f"init_phases_{p_key}", type="primary"):
+                    p["phases"] = [{
+                        "phase_num": 1,
+                        "stops": [],
+                        "total_stitches": int(p.get("stitches", 0)),
+                        "block_size": 4,
+                        "selected_heads": [1],
+                        "start_stop": 1,
+                        "end_stop": len(p.get("stops_data", [])) or 1
+                    }]
+                    p["mode"] = "head_4_work"
+                    p["_manual_mode"] = True
+                    st.rerun()
+            else:
+                tot_phase_st = sum(ph.get("total_stitches", 0) for ph in part_phases)
+                st_diff = tot_phase_st - st_raw
+                if abs(st_diff) > 10:
+                    status_badge = f'<span style="color:#ef4444; font-weight:700; font-size:0.78rem;">⚠️ Phase Stitches ({tot_phase_st:,}) ≠ File Stitches ({st_raw:,}) • Party bill: {st_raw:,} st par hoga</span>'
+                else:
+                    status_badge = f'<span style="color:var(--accent-green); font-weight:700; font-size:0.78rem;">✅ Phase Stitches ({tot_phase_st:,}) Wilcom File Stitches se 100% Match hain</span>'
+                st.markdown(f'<div style="margin-top:4px; margin-bottom:4px;">{status_badge}</div>', unsafe_allow_html=True)
+
+                ph_to_delete = None
+                for idx, ph in enumerate(part_phases):
+                    ph_num = ph.get("phase_num", idx + 1)
+                    ph_st = int(ph.get("total_stitches", 0))
+                    b_size = int(ph.get("block_size", 4))
+                    sel_heads = ph.get("selected_heads", [1]) or [1]
+                    start_s = ph.get("start_stop", 1)
+                    end_s = ph.get("end_stop", 1)
+
+                    ph_ratio = len(sel_heads) / float(max(1, b_size))
+                    ph_act_heads = machine_heads * ph_ratio
+                    ph_frame_m = round((ph_st * (float(p.get("avg_stitch_length_mm", 5.0)) / 1000.0)) * ph_act_heads, 0)
+
+                    st.markdown(f"""<div style="background:var(--bg-surface-elevated); border:1px solid var(--border-focus); border-radius:8px; padding:10px 14px; margin-top:8px; margin-bottom:6px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <span style="background:rgba(59,130,246,0.15); border:1px solid var(--accent-cyan); color:var(--accent-cyan); padding:2px 8px; border-radius:4px; font-weight:800; font-size:0.78rem;">📌 Phase {ph_num}</span>
+                            <strong style="color:var(--text-primary); font-size:0.88rem; margin-left:6px;">Stops {start_s}–{end_s}</strong>
+                        </div>
+                        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                            <span style="font-family:'JetBrains Mono',monospace; font-weight:800; color:var(--accent-amber); font-size:0.85rem;">{ph_st:,} st</span>
+                            <span style="background:rgba(16,185,129,0.15); border:1px solid var(--accent-green); color:var(--accent-green); padding:2px 8px; border-radius:4px; font-weight:800; font-size:0.78rem;">⚡ {ph_act_heads:g} / {machine_heads}H Active ({ph_ratio*100:.0f}%)</span>
+                            <span style="font-family:'JetBrains Mono',monospace; color:var(--text-secondary); font-size:0.78rem;">🧵 1 Frame: <strong>{ph_frame_m:,.0f}m</strong></span>
+                        </div>
+                    </div>
+                    </div>""", unsafe_allow_html=True)
+
+                    c_p1, c_p2, c_p3, c_p4 = st.columns([1.3, 1.1, 1.8, 0.4])
+
+                    ph_uid = ph.get("uid")
+                    if not ph_uid:
+                        ph_uid = f"{idx}_{ph.get('start_stop', 1)}_{ph.get('end_stop', 1)}"
+                        ph["uid"] = ph_uid
+
+                    with c_p1:
+                        block_opts = {4: "4-Head (Block of 4)", 3: "3-Head (Block of 3)", 2: "2-Head (Double Head)", 1: "Saray Head (All)"}
+                        cur_b_idx = list(block_opts.keys()).index(b_size) if b_size in block_opts else 0
+                        new_b_size = st.selectbox(
+                            f"Block Pattern (Phase {ph_num})",
+                            options=list(block_opts.keys()),
+                            format_func=lambda x: block_opts[x],
+                            index=cur_b_idx,
+                            key=f"bs_{p_key}_{ph_uid}",
+                            label_visibility="collapsed"
+                        )
+                        if new_b_size != b_size:
+                            ph["block_size"] = new_b_size
+                            ph["selected_heads"] = [h for h in sel_heads if h <= new_b_size] or [1]
+                            st.rerun()
+
+                    with c_p2:
+                        new_st_val = st.number_input(
+                            f"Phase {ph_num} Stitches",
+                            min_value=1,
+                            max_value=10000000,
+                            value=ph_st,
+                            step=500,
+                            key=f"ph_st_{p_key}_{ph_uid}",
+                            label_visibility="collapsed",
+                            help=f"Phase {ph_num} ke stitches"
+                        )
+                        if new_st_val != ph_st:
+                            ph["total_stitches"] = new_st_val
+                            st.rerun()
+
+                    with c_p3:
+                        if b_size > 1:
+                            head_cols = st.columns(b_size)
+                            new_sel = []
+                            for h_i in range(1, b_size + 1):
+                                with head_cols[h_i - 1]:
+                                    is_ticked = (h_i in sel_heads)
+                                    chk_val = st.checkbox(
+                                        f"H{h_i}",
+                                        value=is_ticked,
+                                        key=f"hchk_{p_key}_{ph_uid}_{h_i}",
+                                        help=f"Tick karein agar Phase {ph_num} mein Head {h_i} chalna hai"
+                                    )
+                                    if chk_val:
+                                        new_sel.append(h_i)
+                            if not new_sel:
+                                new_sel = [1]
+                            if sorted(new_sel) != sorted(sel_heads):
+                                ph["selected_heads"] = sorted(new_sel)
+                                st.rerun()
+                        else:
+                            st.markdown(f'<div style="font-size:0.80rem; color:var(--text-secondary); padding-top:6px;">✅ Saray {machine_heads} Heads Active</div>', unsafe_allow_html=True)
+
+                    with c_p4:
+                        if len(part_phases) > 1:
+                            if st.button("✕", key=f"del_ph_{p_key}_{ph_uid}", help=f"Remove Phase {ph_num}"):
+                                ph_to_delete = idx
+
+                if ph_to_delete is not None:
+                    part_phases.pop(ph_to_delete)
+                    for n_i, n_ph in enumerate(part_phases):
+                        n_ph["phase_num"] = n_i + 1
+                    st.rerun()
+
+                st.markdown("<div style='margin-top:6px;'></div>", unsafe_allow_html=True)
+                act_c1, act_c2, act_c3 = st.columns([1.5, 1.5, 1.5])
+                with act_c1:
+                    if st.button("➕ Naya Phase Add Karein", key=f"add_ph_{p_key}", use_container_width=True):
+                        last_end = part_phases[-1].get("end_stop", len(part_phases)) if part_phases else 0
+                        part_phases.append({
+                            "phase_num": len(part_phases) + 1,
+                            "stops": [],
+                            "total_stitches": 10000,
+                            "block_size": 4,
+                            "selected_heads": [1],
+                            "start_stop": last_end + 1,
+                            "end_stop": last_end + 1,
+                            "uid": f"custom_{len(part_phases)+1}"
+                        })
+                        st.rerun()
+                with act_c2:
+                    if st.button("🔄 Wilcom Defaults Reset", key=f"reset_ph_{p_key}", use_container_width=True):
+                        if p.get("stops_data"):
+                            s_data = p.get("stops_data", [])
+                            new_phases = []
+                            curr_ph = {
+                                "phase_num": 1,
+                                "stops": [],
+                                "total_stitches": 0,
+                                "block_size": 4,
+                                "selected_heads": [1],
+                                "start_stop": s_data[0]["stop_num"] if s_data else 1,
+                                "end_stop": 1,
+                                "uid": "p_1"
+                            }
+                            for s in s_data:
+                                if s["is_stop_cmd"] and curr_ph["stops"]:
+                                    curr_ph["end_stop"] = curr_ph["stops"][-1]["stop_num"]
+                                    new_phases.append(curr_ph)
+                                    curr_ph = {
+                                        "phase_num": len(new_phases) + 1,
+                                        "stops": [s],
+                                        "total_stitches": s["stitches"],
+                                        "block_size": 4,
+                                        "selected_heads": [1],
+                                        "start_stop": s["stop_num"],
+                                        "end_stop": s["stop_num"],
+                                        "uid": f"p_{len(new_phases)+1}"
+                                    }
+                                else:
+                                    curr_ph["stops"].append(s)
+                                    curr_ph["total_stitches"] += s["stitches"]
+                                    curr_ph["end_stop"] = s["stop_num"]
+                            if curr_ph["stops"]:
+                                new_phases.append(curr_ph)
+                            p["phases"] = new_phases
+                        else:
+                            p["phases"] = [{
+                                "phase_num": 1,
+                                "stops": [],
+                                "total_stitches": int(p.get("stitches", 0)),
+                                "block_size": 4,
+                                "selected_heads": [1],
+                                "start_stop": 1,
+                                "end_stop": 1,
+                                "uid": "p_1"
+                            }]
+                        st.rerun()
+                with act_c3:
+                    if st.button("🗑️ Phases Band Karein", key=f"clear_ph_{p_key}", use_container_width=True):
+                        if p.get("phases"):
+                            p["_backup_phases"] = list(p.get("phases", []))
+                        p["phases"] = []
+                        p["mode"] = "1_rep_all"
+                        p["_manual_mode"] = True
+                        st.rerun()
 
 if to_delete and to_delete in st.session_state.parts:
     st.session_state.deleted_parts.add(to_delete)
@@ -1632,6 +1926,8 @@ total_cost_per_suit = results.get("total_cost_per_suit", 0.0)
 total_order_cost = results.get("total_order_cost", 0.0)
 net_profit_per_suit = results.get("net_profit_per_suit", 0.0)
 total_order_profit = results.get("total_order_profit", 0.0)
+other_cost_per_suit = results.get("other_cost_per_suit", 40.0)
+other_cost_order = round(other_cost_per_suit * num_pieces, 2)
 
 
 def format_whatsapp_row(r) -> str:
@@ -1731,7 +2027,7 @@ for h, p in st.session_state.parts.items():
     st_raw = int(round(p.get('stitches', 0)))
     p_det = part_runs.get(h, {})
     pdf_parts_list.append({
-        "name": p.get("design_name", "Part"),
+        "name": p.get("design_name") or p.get("filename") or p.get("file_name") or "Part",
         "setting": p_det.get("badge", ""),
         "wilcom_st": st_raw,
         "repeat": float(p.get("repeat", 1.0)),
@@ -2100,6 +2396,11 @@ with tab_costing:
 <td style="text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text-secondary);">Rs {bukram_cost_suit:.2f}</td>
 <td style="text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text-secondary);">Rs {bukram_cost_order:,.0f}</td>
 </tr>
+<tr>
+<td>🏭 Factory Overheads / Labour / Bijli (@ Rs {other_cost_per_suit:.0f} / suit)</td>
+<td style="text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text-secondary);">Rs {other_cost_per_suit:.2f}</td>
+<td style="text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text-secondary);">Rs {other_cost_order:,.0f}</td>
+</tr>
 <tr style="background:var(--bg-surface-elevated); font-weight:800;">
 <td>⚡ KUL DIRECT LAAGAT (Cost):</td>
 <td style="text-align:right; font-family:'JetBrains Mono',monospace; font-weight:800; color:var(--text-primary);">Rs {total_cost_per_suit:.2f}</td>
@@ -2156,7 +2457,8 @@ SUIT KE PARTS (CUT-SHEET):
         p_suit_st = p_det.get("suit_stitches", int(round(p.get('stitches', 0))))
         p_c = p_det.get("rate_per_piece", 0.0)
         b_txt = p_det.get("badge", "")
-        master_slip_text += f"- {p['design_name']:<30} [{b_txt}]: {p_suit_st:,} st -> Rs {p_c:,.2f}\n"
+        p_name = p.get('design_name') or p.get('filename') or 'Part'
+        master_slip_text += f"- {p_name:<30} [{b_txt}]: {p_suit_st:,} st -> Rs {p_c:,.2f}\n"
 
     master_slip_text += f"""------------------------------------------------------------
 DHAAGA & STORE REQUISITION:
@@ -2188,7 +2490,8 @@ Master Signature: _______________   Store Issue: ___________
     for h, p in st.session_state.parts.items():
         p_det = part_runs.get(h, {})
         b_txt = p_det.get("badge", "")
-        whatsapp_msg += f"• *{p['design_name']}* [{b_txt}]: {p_det.get('suit_stitches', 0):,} st\n"
+        p_name = p.get('design_name') or p.get('filename') or 'Part'
+        whatsapp_msg += f"• *{p_name}* [{b_txt}]: {p_det.get('suit_stitches', 0):,} st\n"
     whatsapp_msg += "\n*DHAAGA & STORE:*\n"
     if not df_cones.empty:
         for _, r in df_cones.iterrows():
