@@ -7,6 +7,7 @@ Complete Roman Urdu Interface for Pakistani Embroidery Factory Operations.
 """
 
 import hashlib
+import html
 import math
 import re
 import urllib.parse
@@ -1098,6 +1099,8 @@ with c_up_reset:
         st.session_state.parts = {}
         st.session_state.suit_design_name = ""
         st.session_state.deleted_parts = set()
+        st.session_state._user_set_heads = False
+        st.session_state.pop("saved_suits", None)
         st.session_state.uploader_key += 1
         st.rerun()
 
@@ -1124,6 +1127,7 @@ with sp1:
     )
     if machine_heads != st.session_state.saved_heads:
         st.session_state.saved_heads = machine_heads
+        st.session_state._user_set_heads = True
         st.query_params["heads"] = str(machine_heads)
         st.rerun()
 
@@ -1158,19 +1162,25 @@ with sp3:
             if lots_count != st.session_state.saved_lots:
                 st.session_state.saved_lots = lots_count
                 st.query_params["lots"] = f"{lots_count:g}"
-            num_pieces = int(round(pieces_per_lot * lots_count))
+            num_pieces = max(1, int(math.floor(pieces_per_lot * lots_count + 0.5)))
+            st.session_state.saved_suits = num_pieces
         else:
+            default_suits = int(st.session_state.get("saved_suits") or max(1, int(math.floor(pieces_per_lot * float(st.session_state.saved_lots) + 0.5))))
             num_pieces = st.number_input(
                 "Kul Suits (SUITS)",
                 min_value=1,
                 max_value=100000,
-                value=max(1, min(100000, int(round(pieces_per_lot * float(st.session_state.saved_lots))))),
+                value=max(1, min(100000, default_suits)),
                 step=max(1, machine_heads)
             )
-            lots_count = round(num_pieces / pieces_per_lot, 2)
-            if abs(lots_count - float(st.session_state.saved_lots)) > 0.001:
-                st.session_state.saved_lots = lots_count
-                st.query_params["lots"] = f"{lots_count:g}"
+            st.session_state.saved_suits = num_pieces
+            lots_count = num_pieces / float(max(1, pieces_per_lot))
+            lots_disp_q = round(lots_count, 2)
+            if abs(lots_disp_q - float(st.session_state.saved_lots)) > 0.001:
+                st.session_state.saved_lots = lots_disp_q
+                st.query_params["lots"] = f"{lots_disp_q:g}"
+
+lots_disp = round(lots_count, 2)
 
 with sp4:
     stitch_rate = st.number_input(
@@ -1321,19 +1331,21 @@ if has_any_image:
     else:
         st.info("💡 **Photo Reference Mode:** Photo se stitches aur dhaaga scheme neeche customize karein. Poora hisaab live update hoga!")
 
+part_badge_types = {}
 for p_key in part_keys:
     p = st.session_state.parts[p_key]
     dname = p.get("design_name", "Part")
     st_raw = int(round(p.get("stitches", 0)))
     target_str = f"{dname} {p.get('file_name', '')}"
 
-    # Auto-detect repeat if not manually edited by user
+    # Auto-detect repeat & mode if not manually edited by user
     if not p.get("_manual_repeat"):
         auto_rep = extract_repeat_from_text(target_str)
         if abs(auto_rep - float(p.get("repeat", 1.0))) > 0.001:
             p["repeat"] = auto_rep
-            if not p.get("_manual_mode"):
-                p["mode"] = None
+    if not p.get("_manual_mode"):
+        p["mode"] = None
+        p.pop("heads", None)
 
     # Compute current configuration
     cur_cfg = compute_part_heads_config(
@@ -1353,31 +1365,16 @@ for p_key in part_keys:
 
     p_rep_factor = float(cur_cfg["repeat"])
     c_in_rep = max(1, cur_cfg.get("colors_in_rep", 1))
-
-    # Factory Machine Repeat Calculation:
-    def_h = max(1, machine_heads)
-    half_h = max(1, def_h // 2)
-    quarter_h = max(1, def_h // 4)
-    third_h = max(1, def_h // 3)
-    p_heads = max(1, int(cur_cfg.get("heads", def_h)))
     p_mode = cur_cfg.get("mode", "1_rep_all")
 
-    if p_mode in ("half_rep_all", "head_9", "head_4"):
-        act_frame_h = float(def_h)
-    elif p_mode in ("1_rep_half", "half_rep_half"):
-        act_frame_h = float(half_h)
-    elif p_mode == "head_4_work":
-        act_frame_h = float(quarter_h)
-    elif p_mode == "head_3_work":
-        act_frame_h = float(third_h)
-    elif p_mode == "custom":
-        act_frame_h = float(p_heads)
+    # Factory Machine Repeat per Lot (matches calculate_full_production):
+    # - Full-frame / Double-Head / Half-Repeat: p_rep_factor * base_colors_count
+    # - Multi-color per frame (10H/9H, 4H, Custom with c_in_rep > 1): divides by c_in_rep
+    if p_mode in ("head_9", "head_4", "custom") and c_in_rep > 1:
+        p_lot_rep = round(p_rep_factor * (base_colors_count / float(c_in_rep)), 1)
     else:
-        act_frame_h = float(def_h)
-
-    floor_rep_mult = (p_rep_factor * c_in_rep) if c_in_rep > 1 else p_rep_factor
-    p_lot_rep = round((def_h * base_colors_count / float(act_frame_h)) * floor_rep_mult, 1)
-    p_repeat = max(1, int(round(p_lot_rep * lots_count))) if p_rep_factor > 0 else 0
+        p_lot_rep = round(p_rep_factor * base_colors_count, 1)
+    p_repeat = max(1, int(math.floor(p_lot_rep * lots_count + 0.5))) if p_rep_factor > 0 else 0
 
     # Calculate thread usage and dimensions for this part
     p_thread_m = float(p.get("total_thread_m") or sum(tc.get("length_m", 0.0) for tc in p.get("thread_colors", [])))
@@ -1388,12 +1385,14 @@ for p_key in part_keys:
 
     # Build clean inline badges without empty lines to prevent markdown code block bug
     b_type = cur_cfg.get("badge_type", "standard")
-    b_badge = cur_cfg.get("badge", "")
-    b_desc = cur_cfg.get("desc", "")
+    part_badge_types[p_key] = b_type
+    b_badge = html.escape(str(cur_cfg.get("badge", "")))
+    b_desc = html.escape(str(cur_cfg.get("desc", "")))
+    dname_safe = html.escape(str(dname))
 
     hdr_badges = [
         f'<span class="badge-tag {b_type}">{b_badge}</span>',
-        f'<strong style="font-size:1.02rem; font-weight:800; color:var(--text-primary);">{dname}</strong>',
+        f'<strong style="font-size:1.02rem; font-weight:800; color:var(--text-primary);">{dname_safe}</strong>',
         f'<span style="font-family:\'JetBrains Mono\',monospace; color:var(--accent-amber); font-weight:800; font-size:0.88rem;">{"Photo" if p.get("is_image") else "Wilcom"}: {st_raw:,} st</span>'
     ]
     if p_width > 0:
@@ -1410,7 +1409,7 @@ for p_key in part_keys:
     if p_thread_m > 0:
         hdr_badges.append(f'<span style="font-family:\'JetBrains Mono\',monospace; color:var(--accent-cyan); font-weight:700; font-size:0.84rem;">• 🧵 Usage: {p_thread_m:,.1f}m</span>')
     if is_ft and raw_tu:
-        hdr_badges.append(f'<span style="background:rgba(16,185,129,0.15); border:1px solid var(--accent-green); color:var(--accent-green); padding:1px 6px; border-radius:4px; font-size:0.72rem; font-weight:800; font-family:monospace;">{raw_tu} ➔ {p_thread_m:,.1f}m</span>')
+        hdr_badges.append(f'<span style="background:rgba(16,185,129,0.15); border:1px solid var(--accent-green); color:var(--accent-green); padding:1px 6px; border-radius:4px; font-size:0.72rem; font-weight:800; font-family:monospace;">{html.escape(raw_tu)} ➔ {p_thread_m:,.1f}m</span>')
 
     hdr_html = "".join(hdr_badges)
     card_html = (
@@ -1534,11 +1533,15 @@ for p_key in part_keys:
                             "uid": "p_1"
                         }]
                     if chosen_mode_key in ("half_rep_all", "half_rep_half"):
-                        if float(p.get("repeat", 1.0)) == 1.0 and not p.get("_manual_repeat"):
+                        if float(p.get("repeat", 1.0)) == 1.0 and (not p.get("_manual_repeat") or p.get("_mode_set_repeat")):
                             p["repeat"] = 0.5
+                            p["_manual_repeat"] = True
+                            p["_mode_set_repeat"] = True
                     elif cur_cfg["mode"] in ("half_rep_all", "half_rep_half"):
-                        if float(p.get("repeat", 1.0)) == 0.5 and not p.get("_manual_repeat"):
+                        if float(p.get("repeat", 1.0)) == 0.5 and (not p.get("_manual_repeat") or p.get("_mode_set_repeat")):
                             p["repeat"] = 1.0
+                            p["_manual_repeat"] = True
+                            p["_mode_set_repeat"] = True
                     p["mode"] = chosen_mode_key
                     p["_manual_mode"] = True
                     st.rerun()
@@ -1558,6 +1561,7 @@ for p_key in part_keys:
                 if abs(new_rep_val - cur_rep_val) > 0.001:
                     p["repeat"] = new_rep_val
                     p["_manual_repeat"] = True
+                    p.pop("_mode_set_repeat", None)
                     st.rerun()
 
         with c_col2:
@@ -1574,8 +1578,13 @@ for p_key in part_keys:
                     p["heads"] = custom_h
                     st.rerun()
             else:
-                rep_lot_label = f"{p_lot_rep:g} R / Lot" if lots_count > 1 else f"{p_repeat} Repeat"
-                rep_sub_label = f"(Kul: {p_repeat} R)" if lots_count > 1 else f"({p_rep_factor:g}R × {base_colors_count} Clr)"
+                rep_lot_label = f"{p_lot_rep:g} R / Lot" if abs(lots_count - 1.0) > 0.01 else f"{p_repeat} Repeat"
+                if abs(lots_count - 1.0) > 0.01:
+                    rep_sub_label = f"(Kul: {p_repeat} R)"
+                elif p_mode in ("head_9", "head_4", "custom") and c_in_rep > 1:
+                    rep_sub_label = f"({p_rep_factor:g}R × {base_colors_count}÷{c_in_rep} Clr)"
+                else:
+                    rep_sub_label = f"({p_rep_factor:g}R × {base_colors_count} Clr)"
                 st.markdown(f"""<div style="background:var(--bg-surface-elevated); border:1px solid var(--border-main); border-radius:8px; padding:6px 10px; font-size:0.82rem; font-weight:700;">
 <div style="white-space:nowrap;">🧵 Dhaaga Heads: <strong style="color:var(--accent-cyan); font-weight:800;">{cur_cfg['thread_heads']:g} Heads</strong></div>
 <div style="white-space:nowrap;">⚡ Machine Repeat: <strong style="color:var(--accent-green); font-weight:800;">{rep_lot_label}</strong> <span style="font-size:0.75rem; color:var(--text-secondary); font-weight:800;">{rep_sub_label}</span></div>
@@ -1651,6 +1660,7 @@ for p_key in part_keys:
                 if st.button("➕ Multi-Head Phases Enable Karein", key=f"init_phases_{p_key}", type="primary"):
                     p["phases"] = [{
                         "phase_num": 1,
+                        "uid": "p_1",
                         "stops": [],
                         "total_stitches": int(p.get("stitches", 0)),
                         "block_size": 4,
@@ -1970,7 +1980,7 @@ def format_whatsapp_row(r) -> str:
 
 
 # KPI Metric Cards Grid (Monochromatic Industrial Palette)
-lot_display_title = f"Total {lots_count:g} Lots" if lots_count != 1 else "Poori Lot"
+lot_display_title = f"Total {lots_disp:g} Lots" if abs(lots_disp - 1.0) > 0.001 else "Poori Lot"
 st.markdown(f"""
 <div class="kpi-grid">
     <div class="kpi-card featured">
@@ -1986,7 +1996,7 @@ st.markdown(f"""
     <div class="kpi-card">
         <div class="kpi-label">📦 {lot_display_title} ka Bill</div>
         <div class="kpi-value">Rs {total_order_amount:,.0f}</div>
-        <div class="kpi-subtext">{num_pieces} Suits ({lots_count:g} Lots)</div>
+        <div class="kpi-subtext">{num_pieces} Suits ({lots_disp:g} Lots)</div>
     </div>
     <div class="kpi-card">
         <div class="kpi-label">📜 Bukram / Paper</div>
@@ -2062,7 +2072,7 @@ bukram_dict = {
 job_card_pdf_bytes = generate_job_card_pdf(
     design_name=raw_design_name,
     num_pieces=num_pieces,
-    lots_count=lots_count,
+    lots_count=lots_disp,
     machine_heads=machine_heads,
     base_colors_count=base_colors_count,
     suits_per_base_color=suits_per_base_color,
@@ -2097,7 +2107,7 @@ with tab_store:
             {f'<span style="margin-left:12px;">✨ <strong>Sitara / Sequins:</strong> {total_suit_sequins:,} / suit (~{total_suit_sequins * num_pieces:,.0f} Order)</span>' if total_suit_sequins > 0 else ''}
         </div>
         <div>
-            <span>Order: <strong>{num_pieces} Suits</strong> ({lots_count:g} Lots) | Machine: <strong>{machine_heads}H</strong> | <strong>{total_runs} Repeats</strong></span>
+            <span>Order: <strong>{num_pieces} Suits</strong> ({lots_disp:g} Lots) | Machine: <strong>{machine_heads}H</strong> | <strong>{total_runs} Repeats</strong></span>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -2126,18 +2136,18 @@ with tab_store:
 
             chk_raw = r.get("Check_Code")
             chk_valid = (chk_raw is not None and not pd.isna(chk_raw) and str(chk_raw).strip().lower() not in ("none", "nan", "null", ""))
-            chk_badge = f' <span style="background:rgba(245,158,11,0.18); color:var(--accent-amber); border:1px solid rgba(245,158,11,0.45); font-size:0.72rem; padding:2px 7px; border-radius:4px; font-weight:800; margin-left:6px;" title="Sample / Check Shirt">Check: {chk_raw}</span>' if chk_valid else ""
+            chk_badge = f' <span style="background:rgba(245,158,11,0.18); color:var(--accent-amber); border:1px solid rgba(245,158,11,0.45); font-size:0.72rem; padding:2px 7px; border-radius:4px; font-weight:800; margin-left:6px;" title="Sample / Check Shirt">Check: {html.escape(str(chk_raw))}</span>' if chk_valid else ""
 
             table_html += f"""<tr>
             <td style="font-family:'JetBrains Mono',monospace; color:var(--text-muted); font-weight:700;">N#{r['Needle']}</td>
-            <td style="font-weight:700; color:var(--text-primary); font-family:'JetBrains Mono',monospace;">{r['Code']}{chk_badge}</td>
-            <td><strong>{r['Description']}</strong></td>
+            <td style="font-weight:700; color:var(--text-primary); font-family:'JetBrains Mono',monospace;">{html.escape(str(r['Code']))}{chk_badge}</td>
+            <td><strong>{html.escape(str(r['Description']))}</strong></td>
             <td>{badge_html}</td>
             <td style="font-family:'JetBrains Mono',monospace; text-align:right;">{r['1 Suit (m)']} m</td>
             <td style="font-family:'JetBrains Mono',monospace; color:var(--text-secondary); text-align:right;">{r['Cones / Suit']:.4f}</td>
-            <td style="font-weight:600;">{r['Per Color Cones']}</td>
+            <td style="font-weight:600;">{html.escape(str(r['Per Color Cones']))}</td>
             <td style="font-weight:900; color:var(--accent-amber); font-family:'JetBrains Mono',monospace; font-size:0.95rem; text-align:right;">{r['Kul Cones (🧵)']} 🧵</td>
-            <td style="color:var(--text-secondary); font-size:0.75rem;">{r['Formula / Note']}</td>
+            <td style="color:var(--text-secondary); font-size:0.75rem;">{html.escape(str(r['Formula / Note']))}</td>
             </tr>"""
 
         table_html += """</tbody></table></div>"""
@@ -2145,7 +2155,7 @@ with tab_store:
 
         # WhatsApp simple dhaaga order text (Sirf Dhaaga & Cones)
         b_clean_clr = "White" if "white" in b_clr_label.lower() else ("Black" if "black" in b_clr_label.lower() else (b_clr_label.split()[0] if b_clr_label.split() else "White"))
-        lot_txt = f"({lots_count:g} Lots)" if lots_count > 1 else "(1 Lot)"
+        lot_txt = f"({lots_disp:g} Lots)" if abs(lots_disp - 1.0) > 0.001 else "(1 Lot)"
         store_summary_text = f"🧵 *DHAAGA ORDER — {raw_design_name}*\n"
         store_summary_text += f"Order: *{num_pieces} Suits* {lot_txt}\n\n"
         for _, r in df_cones.iterrows():
@@ -2231,22 +2241,23 @@ with tab_floor:
 
     for row in needle_bar_map:
         n_num = row["needle"]
-        c_code = row["code"]
-        c_name = row["name"]
+        c_code = html.escape(str(row["code"]))
+        c_name = html.escape(str(row["name"]))
         c_tool = row["tooling"]
+        c_tool_safe = html.escape(str(c_tool))
         c_chk = row.get("check_code")
         c_m = row.get("m_1_suit", 0.0)
         c_cones = row.get("cones", 0)
 
-        chk_badge = f'<span style="background:rgba(245,158,11,0.18); color:var(--accent-amber); border:1px solid rgba(245,158,11,0.45); font-size:0.72rem; padding:2px 7px; border-radius:4px; font-weight:800;">Check: {c_chk}</span>' if (c_chk and str(c_chk).strip().lower() not in ("none", "nan", "")) else '<span style="color:var(--text-muted); font-size:0.75rem;">—</span>'
+        chk_badge = f'<span style="background:rgba(245,158,11,0.18); color:var(--accent-amber); border:1px solid rgba(245,158,11,0.45); font-size:0.72rem; padding:2px 7px; border-radius:4px; font-weight:800;">Check: {html.escape(str(c_chk))}</span>' if (c_chk and str(c_chk).strip().lower() not in ("none", "nan", "")) else '<span style="color:var(--text-muted); font-size:0.75rem;">—</span>'
 
-        tool_badge = f'<span class="badge-tag standard">{c_tool}</span>'
+        tool_badge = f'<span class="badge-tag standard">{c_tool_safe}</span>'
         if "tilla" in c_tool.lower():
-            tool_badge = f'<span class="badge-tag double">{c_tool}</span>'
+            tool_badge = f'<span class="badge-tag double">{c_tool_safe}</span>'
         elif "same" in c_tool.lower():
-            tool_badge = f'<span class="badge-tag same">{c_tool}</span>'
+            tool_badge = f'<span class="badge-tag same">{c_tool_safe}</span>'
         elif "boring" in c_tool.lower():
-            tool_badge = f'<span class="badge-tag standard" style="border-color:#ef4444; color:#ef4444;">{c_tool}</span>'
+            tool_badge = f'<span class="badge-tag standard" style="border-color:#ef4444; color:#ef4444;">{c_tool_safe}</span>'
 
         needle_table_html += f"""<tr>
         <td style="text-align:center; font-family:'JetBrains Mono',monospace; font-weight:800; color:var(--accent-amber);">N#{n_num}</td>
@@ -2312,7 +2323,7 @@ with tab_floor:
     </div>
 </div>
 <div style="font-size:0.74rem; color:var(--text-muted); line-height:1.4;">
-    Total Repeats: <strong>{total_runs} Repeats</strong> • Total Suits: <strong>{num_pieces} Suits</strong> ({lots_count:g} Lots)
+    Total Repeats: <strong>{total_runs} Repeats</strong> • Total Suits: <strong>{num_pieces} Suits</strong> ({lots_disp:g} Lots)
 </div>
 </div>""", unsafe_allow_html=True)
 
@@ -2341,9 +2352,10 @@ with tab_floor:
         p_rep = float(p.get("repeat", 1.0))
         p_rep_display = f"{p_rep:g} R"
 
+        p_btype = part_badge_types.get(p_key, "standard")
         parts_table_html += f"""<tr>
-        <td><strong>{dname}</strong></td>
-        <td><span class="badge-tag standard">{badge_text}</span></td>
+        <td><strong>{html.escape(str(dname))}</strong></td>
+        <td><span class="badge-tag {p_btype}">{html.escape(str(badge_text))}</span></td>
         <td style="text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text-secondary);">{st_raw:,}</td>
         <td style="text-align:center; font-family:'JetBrains Mono',monospace; font-weight:800; color:var(--accent-amber);">{p_rep_display}</td>
         <td style="text-align:right; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--text-primary);">{p_suit_st:,}</td>
@@ -2442,12 +2454,12 @@ with tab_costing:
               EMBROIDERY JOB SLIP & FACTORY CARD
 ============================================================
 Design Name: {raw_design_name}
-Order: {num_pieces} Suits ({lots_count:g} Lots) | Machine: {machine_heads} Heads
+Order: {num_pieces} Suits ({lots_disp:g} Lots) | Machine: {machine_heads} Heads
 Base Colors: {base_colors_count} Colors ({suits_per_base_color} pcs / color) | Total Repeats: {total_runs} Repeat
 Total Stitches per Suit: {total_suit_stitches:,} st | Grand Stitches: {total_suit_stitches * num_pieces:,} st
 Rate / 1,000 St: Rs {stitch_rate:.2f} | 1 Piece Rate: Rs {piece_rate:,.2f}
 Order Bill: Rs {total_order_amount:,.0f} | Est Net Profit: Rs {total_order_profit:,.0f}
-Machine Shifts: ~{real_shifts} Shifts (~{real_days} Din @ 680 SPM)
+Machine Shifts: ~{real_shifts} Shifts (~{real_days} Din @ {machine_spm} SPM)
 Cone Size: {cone_capacity_val:,.0f} {cone_unit} | Wastage: {waste_pct:.0f}%
 ============================================================
 SUIT KE PARTS (CUT-SHEET):
@@ -2482,7 +2494,7 @@ Master Signature: _______________   Store Issue: ___________
     st.text_area("Master Slip Text", master_slip_text, height=180)
 
     whatsapp_msg = f"📋 *JOB SLIP — {raw_design_name}*\n"
-    whatsapp_msg += f"📦 Order: *{num_pieces} Suits* ({lots_count:g} Lots) | *{machine_heads} Heads* | *{base_colors_count} Shades*\n"
+    whatsapp_msg += f"📦 Order: *{num_pieces} Suits* ({lots_disp:g} Lots) | *{machine_heads} Heads* | *{base_colors_count} Shades*\n"
     whatsapp_msg += f"⚡ Stitches: *{total_suit_stitches:,}*\n"
     
     whatsapp_msg += f"⏱️ Shifts: ~{real_shifts} Shifts ({real_days} Din @ {machine_spm} SPM)\n\n"

@@ -246,7 +246,10 @@ def parse_wilcom_image_ocr(file_bytes: bytes, filename: str) -> dict:
 
         # 4. Repeat detection from OCR text (e.g. '2-R', '2 R', 'Half R', '(1 R)')
         if not detected_repeat:
-            rep_from_ocr = extract_repeat_from_text(ocr_text)
+            # Exclude Zoom metadata before detecting repeat from OCR text (e.g. 'Zoom: 0.50' must NOT force Half Repeat!)
+            ocr_header_only = re.split(r'\bstop\s*sequence\b|\bthread\s*usage\b|\bsequins\b', ocr_text, maxsplit=1, flags=re.I)[0]
+            ocr_header_only = re.sub(r'\bzoom\s*:\s*[\d\.]+', '', ocr_header_only, flags=re.I)
+            rep_from_ocr = extract_repeat_from_text(ocr_header_only)
             if rep_from_ocr and rep_from_ocr != 1.0:
                 detected_repeat = rep_from_ocr
             elif repeat != 1.0:
@@ -254,79 +257,89 @@ def parse_wilcom_image_ocr(file_bytes: bytes, filename: str) -> dict:
             else:
                 detected_repeat = rep_from_ocr
 
-        # 5. Dimensions (Height & Width mm)
-        mm_matches = re.findall(r'([\d\.]+)\s*mm\b', ocr_text, re.I)
-        if len(mm_matches) >= 2:
-            try:
-                v1, v2 = float(mm_matches[0]), float(mm_matches[1])
-                height_mm = max(v1, v2)
-                width_mm = min(v1, v2)
-            except Exception:
-                pass
+        # 5. Dimensions (Height & Width mm - supports mm & inches, preserves explicit Height/Width, ignores 3MM/5MM sequins)
+        hm_ocr = re.search(r'height\s*:\s*([\d,]+(?:\.\d+)?)\s*(mm|in|inch|inches)?', ocr_text, re.I)
+        wm_ocr = re.search(r'width\s*:\s*([\d,]+(?:\.\d+)?)\s*(mm|in|inch|inches)?', ocr_text, re.I)
+        if hm_ocr:
+            rh = float(hm_ocr.group(1).replace(",", ""))
+            uh = (hm_ocr.group(2) or "mm").lower()
+            height_mm = round(rh * 25.4, 2) if uh in ("in", "inch", "inches") else round(rh, 2)
+        if wm_ocr:
+            rw = float(wm_ocr.group(1).replace(",", ""))
+            uw = (wm_ocr.group(2) or "mm").lower()
+            width_mm = round(rw * 25.4, 2) if uw in ("in", "inch", "inches") else round(rw, 2)
+        if height_mm == 0.0 and width_mm == 0.0:
+            mm_matches = [float(x.replace(",", "")) for x in re.findall(r'([\d,]+(?:\.\d+)?)\s*mm\b', ocr_text, re.I) if float(x.replace(",", "")) > 15.0]
+            if len(mm_matches) >= 2:
+                height_mm, width_mm = mm_matches[0], mm_matches[1]
+            elif len(mm_matches) == 1:
+                width_mm = mm_matches[0]
 
-        # 6. Total Thread and Bobbin from Worksheet Header
-        # In Wilcom sheets, labels and values may be grouped or separate:
-        # e.g., 'Total thread: 2057.79m' OR 'Total thread: Total bobbin: ... 2057.79m 795.45m'
+        # 6. Total Thread and Bobbin from Worksheet Header (Supports commas and m/ft/yd units independently)
         tt_idx = ocr_text.lower().find("total thread")
         if tt_idx != -1:
             snippet = ocr_text[tt_idx:tt_idx + 260]
-            m_list = re.findall(r'(\d+(?:\.\d+)?)\s*(m|ft)\b', snippet, re.I)
+            m_list = re.findall(r'([\d,]+(?:\.\d+)?)\s*(ft|feet|yd|yards|m)\b(?!m)', snippet, re.I)
             if len(m_list) >= 2:
-                v1, v2 = float(m_list[0][0]), float(m_list[1][0])
+                v1 = float(m_list[0][0].replace(",", ""))
                 u1 = m_list[0][1].lower()
-                if "ft" in u1:
-                    v1 = round(v1 * 0.3048, 1)
-                    v2 = round(v2 * 0.3048, 1)
+                v1 = round(v1 * 0.3048, 1) if u1 in ("ft", "feet") else (round(v1 * 0.9144, 1) if u1 in ("yd", "yards") else v1)
+                v2 = float(m_list[1][0].replace(",", ""))
+                u2 = m_list[1][1].lower()
+                v2 = round(v2 * 0.3048, 1) if u2 in ("ft", "feet") else (round(v2 * 0.9144, 1) if u2 in ("yd", "yards") else v2)
                 detected_total_thread_m = max(v1, v2)
                 detected_total_bobbin_m = min(v1, v2)
             elif len(m_list) == 1:
-                v1 = float(m_list[0][0])
-                if "ft" in m_list[0][1].lower():
-                    v1 = round(v1 * 0.3048, 1)
+                v1 = float(m_list[0][0].replace(",", ""))
+                u1 = m_list[0][1].lower()
+                v1 = round(v1 * 0.3048, 1) if u1 in ("ft", "feet") else (round(v1 * 0.9144, 1) if u1 in ("yd", "yards") else v1)
                 detected_total_thread_m = v1
 
-        # 7. Thread Colors Extraction from Stop Sequence / Color Film
-        # Collect non-thread numbers to exclude (years, dimensions, design number, stops, trims)
+        # 7. Thread Colors Extraction from Thread Usage / Color Film
         bad_numbers = set()
-        for ym in re.finditer(r'\b(20[12]\d|199\d)\b', ocr_text):  # years like 2026, 2025
+        for ym in re.finditer(r'\b(20[12]\d|199\d)\b', ocr_text):
             bad_numbers.add(ym.group(1))
-        for mmm in re.finditer(r'(\d+)\.?\d*\s*mm\b', ocr_text, re.I):  # dimensions like 1273 mm, 329 mm
+        for mmm in re.finditer(r'(\d+)\.?\d*\s*mm\b', ocr_text, re.I):
             bad_numbers.add(mmm.group(1))
-        for tm in re.finditer(r'(\d+)(?:\.\d+)?\s*(?:m|ft)\b', ocr_text, re.I):  # meters / feet usage
-            bad_numbers.add(tm.group(1))
+        for tm in re.finditer(r'([\d,]+)(?:\.\d+)?\s*(?:m|ft|yd)\b', ocr_text, re.I):
+            bad_numbers.add(tm.group(1).replace(",", ""))
         for dm in re.finditer(r'\b\d{1,2}/\d{1,2}/(\d{4})\b', ocr_text):
             bad_numbers.add(dm.group(1))
         for meta_m in re.finditer(r'(?:color changes|stops|trims|colors)\s*[:\.\-]?\s*(\d+)', ocr_text, re.I):
             bad_numbers.add(meta_m.group(1))
-        # Exclude design number digits (e.g. 2519 from G2519, 2388)
         if detected_name:
             for dnm in re.finditer(r'\b\d{3,5}\b', detected_name):
                 bad_numbers.add(dnm.group(0))
         for fnm in re.finditer(r'\b\d{3,5}\b', base_name):
             bad_numbers.add(fnm.group(0))
-        if detected_stitches:
-            bad_numbers.add(str(detected_stitches)[:4])
 
-        # Scan for known thread shades: Same, Same Dark, Same Up, Tilla, Bor, and valid shade codes
+        # Prefer searching inside Thread Usage section first so colors appear in exact order of lengths
+        tu_start = ocr_text.lower().find("thread usage")
+        search_area = ocr_text[tu_start:] if tu_start != -1 else ocr_text
         known_shades = []
         seen_shades = set()
-        for m in re.finditer(r'\b(same\s*dark|same\s*up|same\s*lite|same|tilla|bor|boring|\d{3,5})\b', ocr_text, re.I):
+        for m in re.finditer(r'\b(same\s*dark|same\s*up|same\s*lite|same\s*light|same\s*down|same|self|ground|sona\s*til+a|silver\s*til+a|tilla|tila|bor|boring|up|\d{3,5})\b', search_area, re.I):
             word = m.group(1).strip()
+            wl = re.sub(r'\s+', ' ', word.lower())
             canonical = None
-            if word.lower() == "same dark":
+            if wl == "same dark":
                 canonical = "Same Dark"
-            elif word.lower() == "same up":
+            elif wl == "same up":
                 canonical = "Same Up"
-            elif word.lower() == "same lite":
+            elif wl in ("same lite", "same light"):
                 canonical = "Same Lite"
-            elif word.lower() == "same":
-                canonical = "Same"
-            elif word.lower() in ("bor", "boring"):
+            elif wl == "same down":
+                canonical = "Same Down"
+            elif wl in ("same", "self", "ground"):
+                canonical = wl.capitalize()
+            elif wl == "up":
+                canonical = "Up"
+            elif wl in ("bor", "boring"):
                 canonical = "Bor"
-            elif word.lower() == "tilla":
-                canonical = "Tilla"
+            elif "tilla" in wl or "tila" in wl:
+                canonical = "Sona Tilla" if "sona" in wl else ("Silver Tilla" if "silver" in wl else "Tilla")
             elif word.isdigit():
-                if word not in bad_numbers and len(word) == 4:
+                if word not in bad_numbers and len(word) in (3, 4, 5):
                     canonical = word
 
             if canonical and canonical not in seen_shades:
@@ -334,36 +347,32 @@ def parse_wilcom_image_ocr(file_bytes: bytes, filename: str) -> dict:
                 known_shades.append(canonical)
 
         if known_shades:
-            # Sort shades: Same first, then Same variants, then shade numbers, then Bor / Tilla accents
-            sorted_shades = sorted(known_shades, key=lambda x: (
-                0 if x == "Same" else (1 if "same" in x.lower() else (3 if x == "Bor" else 2))
-            ))
             tot_st = detected_stitches or 60000
             tot_top_m = detected_total_thread_m or round((tot_st / 1000.0) * 4.8, 1)
 
-            # Check if individual meters are printed in Thread usage table (e.g. 470.44m 337.46m ...)
-            nl_idx = ocr_text.lower().find("name length")
+            nl_idx = search_area.lower().find("length")
             if nl_idx == -1:
-                nl_idx = ocr_text.lower().find("thread usage")
+                nl_idx = search_area.lower().find("name length")
             if nl_idx != -1:
-                nl_snippet = ocr_text[nl_idx:nl_idx + 450]
-                extracted_lengths = [
-                    float(x[0]) for x in re.findall(r'(\d+(?:\.\d+)?)\s*(m|ft)\b', nl_snippet, re.I)
-                    if float(x[0]) not in bad_numbers
-                ]
+                nl_snippet = search_area[nl_idx:nl_idx + 500]
+                extracted_lengths = []
+                for xm in re.finditer(r'([\d,]+(?:\.\d+)?)\s*(ft|feet|yd|yards|m)\b(?!m)', nl_snippet, re.I):
+                    lv = float(xm.group(1).replace(",", ""))
+                    lu = xm.group(2).lower()
+                    lm = round(lv * 0.3048, 1) if lu in ("ft", "feet") else (round(lv * 0.9144, 1) if lu in ("yd", "yards") else lv)
+                    extracted_lengths.append(lm)
             else:
                 extracted_lengths = []
 
-            # If extracted meters match shade count or close to it:
-            if len(extracted_lengths) >= len(sorted_shades):
-                # Sort extracted lengths descending (largest for Same/base color, smallest for accents/bor)
-                sorted_lens = sorted(extracted_lengths[:len(sorted_shades)], reverse=True)
+            if len(extracted_lengths) >= len(known_shades):
+                # Keep exact order of Thread Usage rows rather than sorting separately!
+                assigned_lens = extracted_lengths[:len(known_shades)]
             else:
-                share_m = round(tot_top_m / max(1, len(sorted_shades)), 1)
-                sorted_lens = [share_m] * len(sorted_shades)
+                share_m = round(tot_top_m / max(1, len(known_shades)), 1)
+                assigned_lens = [share_m] * len(known_shades)
 
-            for idx, sh in enumerate(sorted_shades):
-                sh_len = sorted_lens[idx] if idx < len(sorted_lens) else round(tot_top_m / len(sorted_shades), 1)
+            for idx, sh in enumerate(known_shades):
+                sh_len = assigned_lens[idx] if idx < len(assigned_lens) else round(tot_top_m / len(known_shades), 1)
                 ocr_threads.append({
                     "needle": idx + 1,
                     "code": sh,

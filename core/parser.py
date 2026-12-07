@@ -51,25 +51,32 @@ def extract_repeat_from_text(text: str) -> float:
     Supports compound fractions (1+half, 2+half, 1+1/2), prefix notation, square brackets, parentheses, curly braces, and unbracketed word boundaries.
     """
     t = str(text or "")
+    # Strip Wilcom zoom/version metadata so e.g. 'Zoom: 0.50' or 'Zoom: 0.25' never falsely triggers Half/Quarter repeat
+    t_clean = re.sub(r'\bzoom\s*:\s*[\d\.]+', '', t, flags=re.I)
 
-    # 1. Direct compound detection (e.g. '1+Half', '1 + half', '2+Half R', '(1+Half R)', '[1+half]')
-    m = re.search(r'(\d+)\s*(?:\+|\band\b|\s)\s*(?:half|1/2)\s*(?:-?\s*r[a-z]*|x|times)?', t, re.I)
+    # 1. Direct compound detection (e.g. '1+Half', '1 + half', '7+Half R', '1 and half', '1 1/2 R', '1-1/2 R')
+    # Only allow space/hyphen compound joiner before explicit '1/2' or require '+'/'and' before 'half' (prevents 'G2540 Half R' -> 2540.5!)
+    m = re.search(r'(?<!\d)(\d{1,2})\s*(?:\+|\band\b)\s*(?:half|1/2)\b(?:\s*(?:-?\s*r[a-z]*|x|times)\b)?', t_clean, re.I)
+    if not m:
+        m = re.search(r'(?<!\d)(\d{1,2})\s*(?:\+|-|\band\b|\s)\s*(?:1/2)\s*(?:-?\s*r[a-z]*|x|times)?\b', t_clean, re.I)
     if m:
         return float(m.group(1)) + 0.5
 
-    m = re.search(r'(\d+)\s*(?:\+|\band\b|\s)\s*(?:quarter|1/4)\s*(?:-?\s*r[a-z]*|x|times)?', t, re.I)
+    m = re.search(r'(?<!\d)(\d{1,2})\s*(?:\+|\band\b)\s*(?:quarter|1/4)\b(?:\s*(?:-?\s*r[a-z]*|x|times)\b)?', t_clean, re.I)
+    if not m:
+        m = re.search(r'(?<!\d)(\d{1,2})\s*(?:\+|-|\band\b|\s)\s*(?:1/4)\s*(?:-?\s*r[a-z]*|x|times)?\b', t_clean, re.I)
     if m:
         return float(m.group(1)) + 0.25
 
     # 2. Prefix pattern: Repeat: 7, Repeats: 1.5, Repeat 1+half, Rpeat: 7
-    m = re.search(r'\b(?:repeat|repeats|rpeat|rpeats)\s*[:=\-]?\s*(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b)', t, re.I)
+    m = re.search(r'\b(?:repeat|repeats|rpeat|rpeats)\s*[:=\-]?\s*(\d+(?:\.\d+)?(?:\s*\+\s*(?:half|1/2|quarter|1/4))?|\bhalf\b|\bdouble\b|\bquarter\b)(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I)
     if m:
         return parse_repeat_token(m.group(1))
 
     # 3. Bracketed pattern: [7 R], (7 R), {7 R}, [Half R], [1.5 R], [0.5 R], (2 R), [1R]
     # Suffix is strictly required for digits so that color codes/IDs like (104), (288), (60) are not matched as repeats!
     # Head specifications like (Double Head), [Half Head] must NOT be matched as repeats!
-    m = re.search(r'[\[\(\{]\s*(?:(\d+(?:\.\d+)?)\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b|(\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)(?!\s*[-]?\s*(?:head|heads|h\b))(?:\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b)?)\s*[\]\)\}]', t, re.I)
+    m = re.search(r'[\[\(\{]\s*(?:(\d+(?:\.\d+)?)\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b|(\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)(?!\s*[-]?\s*(?:head|heads|h\b))(?:\s*-?\s*(?:r[a-z]*|x|times|chakkar|chaker)\b)?)\s*[\]\)\}]', t_clean, re.I)
     if m:
         token = (m.group(1) or m.group(2)).lower()
         if token in ("half", "1/2"):
@@ -78,12 +85,13 @@ def extract_repeat_from_text(text: str) -> float:
             return 2.0
         if token in ("quarter", "1/4"):
             return 0.25
-        return parse_repeat_token(token)
+        val = parse_repeat_token(token)
+        if 0 < val <= 100:
+            return val
 
     # 4. Unbracketed suffix: 7 R, 7-R, 7R, 1.5 R, 0.5 R, 7 Repeat, Half R, Double R
-    # Words like 'Double Head' must NOT match 'double' as a repeat
-    m = re.search(r'\b(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)\s*(?:-?\s*(?:r|repeat|repeats|rpeat|rpeats|rept|times|chakkar|chaker)\b|x\b)', t, re.I)
-    if m:
+    # Words like 'Double Head' must NOT match 'double' as a repeat; reject huge design/shade numbers like 1111-R (>50)
+    for m in re.finditer(r'\b(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)\s*(?:-?\s*(?:r|repeat|repeats|rpeat|rpeats|rept|times|chakkar|chaker)\b|x\b)', t_clean, re.I):
         token = m.group(1).lower()
         if token in ("half", "1/2"):
             return 0.5
@@ -91,15 +99,17 @@ def extract_repeat_from_text(text: str) -> float:
             return 2.0
         if token in ("quarter", "1/4"):
             return 0.25
-        return parse_repeat_token(token)
+        val = parse_repeat_token(token)
+        if 0 < val <= 50:
+            return val
 
     # 5. Standalone double / half / quarter repeat words:
     # Explicit 'double repeat' only - standalone 'double' or 'double head' is a machine head tag, NOT repeat multiplier!
-    if re.search(r'(?<!\d)(?<!\+)\bdouble\s+(?:repeat|rpeat|chaker|chakkar)\b', t, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\bdouble\s+(?:repeat|rpeat|chaker|chakkar)\b', t_clean, re.I):
         return 2.0
-    if re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I):
         return 0.5
-    if re.search(r'(?<!\d)(?<!\+)\b(?:quarter|0\.25)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\b(?:quarter|0\.25)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I):
         return 0.25
 
     return 1.0
@@ -160,8 +170,8 @@ def extract_dual_shade(raw_code: str, raw_name: str) -> tuple[str, str, str | No
     # Pattern 1: Pure digits separated by - or / (e.g. 4118-3152, 4118 - 3152, 4118/3152)
     m = re.search(r'\b(\d{2,6})\s*[-/]\s*(\d{2,6})\b', combined)
     if not m:
-        # Pattern 2: Slash between alphanumeric shade codes (e.g. M4118/M3152)
-        m = re.search(r'\b([A-Za-z0-9]{2,8})\s*/\s*([A-Za-z0-9]{2,8})\b', combined)
+        # Pattern 2: Slash between alphanumeric shade codes containing digits (e.g. M4118/M3152, never words like 'Black/Gold')
+        m = re.search(r'\b(?=[A-Za-z0-9]*\d)([A-Za-z0-9]{2,8})\s*/\s*(?=[A-Za-z0-9]*\d)([A-Za-z0-9]{2,8})\b', combined)
 
     if m:
         main_c = m.group(1)
@@ -393,16 +403,56 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
                     except ValueError:
                         pass
 
-    # Thread Colors Table (Robust Multi-Column & Wrapped Layout Support)
-    # Strictly requires length unit (m|ft|yd) to prevent Stop Sequence numbers from being parsed as meters
-    len_pattern = re.compile(r'^([\d,]+(?:\.\d+)?)\s*(m|ft|yd)$', re.I)
+    # Thread Colors Table (Coordinate-Bounded Multi-Column Safe Extraction)
+    # 1. Identify exact Thread Usage table bounds (left x0 and top y) from header ('Thread usage:' or 'N# Color Name Length')
+    # Strictly prevents cross-column bleed from Stop Sequence (e.g. G2463) and wide-table needle cutoff (e.g. G2487)
+    len_pattern = re.compile(r'^([\d,]+(?:\.\d+)?)\s*(ft|feet|yd|yards|m)$', re.I)
     thread_colors = []
     seen_needles = set()
+
+    tu_table_x0 = None
+    tu_table_top = None
+    tu_table_x1 = None
+    tu_hdr_right_x1 = None
+    for w in words:
+        wt_low = w["text"].lower()
+        if wt_low == "length":
+            same_row = [lw for lw in words if abs(lw["top"] - w["top"]) < 5.0 and lw["x0"] <= w["x0"] and lw["x0"] >= w["x0"] - 300]
+            row_str = " ".join(x["text"].lower() for x in same_row)
+            if "color" in row_str or "n#" in row_str or "name" in row_str:
+                # Find where N# or Thread usage starts (avoid crossing into adjacent left columns)
+                same_row.sort(key=lambda x: x["x0"])
+                start_x = same_row[0]["x0"]
+                for x in same_row:
+                    if x["text"].lower().startswith("n#") or x["text"].lower() == "color":
+                        start_x = x["x0"]
+                        break
+                tu_table_x0 = start_x - 8.0
+                tu_table_top = w["top"] + 2.0
+                tu_hdr_right_x1 = w["x1"]
+                tu_table_x1 = w["x1"] + 30.0
+                break
+
+    if tu_table_x0 is None and tu_hdr:
+        # Check line containing tu_hdr ("Thread usage:")
+        same_row = [lw for lw in words if abs(lw["top"] - tu_hdr["top"]) < 5.0 and lw["x0"] >= tu_hdr["x0"] - 40]
+        if same_row:
+            tu_table_x0 = tu_hdr["x0"] - 10.0
+            tu_table_top = tu_hdr["top"] + 2.0
+            tu_hdr_right_x1 = max(x["x1"] for x in same_row)
+            tu_table_x1 = tu_hdr_right_x1 + 180.0
 
     for w in words:
         m = len_pattern.match(w["text"])
         if not m:
             continue
+        in_overflow_col = False
+        if tu_table_top is not None:
+            in_primary_col = (w["top"] > tu_table_top and tu_table_x0 <= w["x0"] <= tu_table_x1)
+            in_overflow_col = (not in_primary_col and tu_hdr_right_x1 is not None and w["x0"] > tu_hdr_right_x1 + 10.0)
+            if not in_primary_col and not in_overflow_col:
+                continue
+
         raw_val_str = m.group(1).replace(",", "")
         try:
             length_val = float(raw_val_str)
@@ -410,23 +460,31 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
             continue
         unit = m.group(2).lower()
 
-        # Find words on the same line to the left within 145px (one column width)
+        if in_overflow_col:
+            left_bound = max(tu_hdr_right_x1 - 2.0, w["x0"] - 200.0)
+        else:
+            left_bound = tu_table_x0 if tu_table_x0 is not None else (w["x0"] - 200)
         line_left_words = [
             lw for lw in words
             if abs(lw["top"] - w["top"]) < 4.5
-            and (w["x0"] - 145) <= lw["x0"] < w["x0"]
+            and left_bound <= lw["x0"] < w["x0"]
         ]
         line_left_words.sort(key=lambda x: x["x0"])
         left_text = " ".join(lw["text"] for lw in line_left_words)
 
         # Skip headers / summary lines
-        if any(k in left_text.lower() for k in ["total thread", "thread usage", "total bobbin", "height", "width"]):
+        if any(k in left_text.lower() for k in ["total thread", "thread usage", "total bobbin", "height", "width", "stitches", "zoom", "colorway"]):
             continue
 
-        # Match needle number and code (e.g. '6. 3156' or '4. 3074' or '11. 3242 #1 (5)' or '3. 3065')
-        row_match = re.search(r'(\d+)\.\s+([A-Za-z0-9_\-\#]+)(?:\s+(.*?))?$', left_text)
+        # Match needle number and code (e.g. '6. 3156' or '1. 3084 Golden Mate 5 MM')
+        if in_overflow_col:
+            row_match = re.match(r'^\s*(\d+)\.\s+([A-Za-z0-9_\-\#]+)(?:\s+(.*?))?$', left_text)
+        else:
+            row_match = re.search(r'(\d+)\.\s+([A-Za-z0-9_\-\#]+)(?:\s+(.*?))?$', left_text)
         if row_match:
             needle = int(row_match.group(1))
+            if in_overflow_col and not (1 <= needle <= 25):
+                continue
             raw_code = row_match.group(2)
             raw_name = (row_match.group(3) or "").strip()
 
@@ -456,21 +514,21 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
                 item["original_code"] = raw_code
             thread_colors.append(item)
 
-    # Fallback ONLY within the explicit "Thread usage" section of text (never scans Stop Sequence)
+    # Fallback ONLY within the explicit "Thread usage" section of text (never matches '3MM' / '5 MM')
     if not thread_colors and "thread usage" in full_text.lower():
         tu_section = full_text.lower().split("thread usage", 1)[-1]
-        for footer in ["author", "page 1", "design last saved"]:
+        for footer in ["authors:", "page ", "design last saved"]:
             if footer in tu_section:
                 tu_section = tu_section.split(footer)[0]
         for line_txt in tu_section.splitlines():
-            m = re.search(r'^\s*(\d+)\.\s+(\S+)\s*(.*?)\s+([\d,]+(?:\.\d+)?)\s*(m|ft|yd)', line_txt, re.I)
+            m = re.search(r'^\s*(\d+)\.\s+(\S+)\s*(.*?)\s+([\d,]+(?:\.\d+)?)\s*(ft|feet|yd|yards|m)\b(?!m)', line_txt, re.I)
             if m:
                 needle = int(m.group(1))
                 raw_code = m.group(2).strip()
                 raw_name = m.group(3).strip()
                 raw_length = float(m.group(4).replace(",", ""))
                 unit = m.group(5).lower()
-                length_m = raw_length * FEET_TO_METERS if unit == "ft" else (raw_length * YARDS_TO_METERS if unit == "yd" else raw_length)
+                length_m = raw_length * FEET_TO_METERS if unit in ("ft", "feet") else (raw_length * YARDS_TO_METERS if unit in ("yd", "yards") else raw_length)
                 if (needle, raw_code) not in seen_needles:
                     seen_needles.add((needle, raw_code))
                     code, name, check_code = extract_dual_shade(raw_code, raw_name)
@@ -674,8 +732,9 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
                         "page_number": page_idx + 1
                     }
 
-        if current_part is not None:
+        if current_part is not None and current_part.get("stitches", 0) > 0:
             parts_list.append(current_part)
+        fallback_zero_part = current_part if (not parts_list and current_part is not None) else None
 
         if not parts_list:
             # Fallback for Scanned / Image-only PDFs: render page 1 and run OCR
@@ -692,6 +751,9 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
                         parts_list.append(img_part)
             except Exception:
                 pass
+
+        if not parts_list and fallback_zero_part is not None:
+            parts_list.append(fallback_zero_part)
 
         if not parts_list:
             raise ValueError("PDF se koi design ya stitches read nahi ho sakay.")

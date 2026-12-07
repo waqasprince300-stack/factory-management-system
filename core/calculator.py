@@ -35,11 +35,17 @@ from core.parser import extract_dual_shade
 def is_same_color(code: str, name: str) -> bool:
     """
     Identifies if a thread color is tone-on-tone / base matching.
-    Matches: 'same', 'sane', 'self', 'ground', 'same up', 'same lite', 'same light', 'same dark', 'matching', 'base', 'tone'.
+    Matches: 'same', 'sane', 'seme', 'saim', 'self', 'ground', 'up', 'down', 'same up', 'same lite', 'same light', 'same dark', 'matching', 'base match', 'tone'.
     """
-    text = f"{code} {name}".lower()
-    pattern = r'\b(same|sane|self|ground|same\s*up|same\s*lite|same\s*light|same\s*dark|same\s*\d+|matching|base\s*match|tone)\b'
-    return bool(re.search(pattern, text, re.I))
+    c_str = str(code or "").strip().lower()
+    n_str = str(name or "").strip().lower()
+    text = f"{c_str} {n_str}".strip()
+    if re.search(r'\b(same|sane|seme|saim|self|ground|same\s*up|same\s*lite|same\s*light|same\s*dark|same\s*down|same\s*\d+|matching|base\s*match|tone)\b', text, re.I):
+        return True
+    # Standalone 'Up' / 'Down' shade code (without a fixed numeric shade like '3084 Up') indicates tone-on-tone base match (e.g. G2462)
+    if c_str in ("up", "down", "lite", "same up", "same down"):
+        return True
+    return False
 
 
 def is_boring_tool(code: str, name: str) -> bool:
@@ -48,7 +54,7 @@ def is_boring_tool(code: str, name: str) -> bool:
     Matches: 'bor', 'bore', 'boring', 'borer', 'churi', 'knife', 'eyelet', 'punch', 'cutter'.
     """
     text = f"{code} {name}".lower()
-    return bool(re.search(r'\b(bor|bore|boring|borer|churi|chori|knife|eyelet|punch|cutter)\b', text, re.I))
+    return bool(re.search(r'\b(bor|bore|boring|borer|boreing|churi|chori|knife|eyelet|punch|cutter)\b', text, re.I))
 
 
 def get_part_mode_options(
@@ -97,9 +103,12 @@ def compute_part_heads_config(
     quarter_h = max(1, def_h // 4)
 
     rep = float(part_d.get("repeat", repeat if repeat and repeat > 0 else 1.0))
-    has_compound = bool(re.search(r'\d\s*(?:\+|\band\b|\s)\s*(?:half|1/2)', target, re.I))
+    has_compound = bool(re.search(r'(?<!\d)\d{1,2}\s*(?:\+|\band\b|\s+(?=1/2\b)|-(?=1/2\b))\s*(?:half|1/2)', target, re.I))
+    # Never match 'Half Head' / 'Half-H' as Half Repeat! Only use target name fallback when user hasn't manually overridden repeat.
     is_half_rep = (abs(rep - 0.5) < 0.05) or (
-        not has_compound and bool(re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)[\s-]*(?:r|repeat|rep)?\b', target, re.I))
+        not part_d.get("_manual_repeat") and not has_compound and bool(
+            re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5|1/2)\b(?!\s*[-]?\s*(?:head|heads|h\b))', target, re.I)
+        )
     )
     if is_half_rep and rep >= 0.9 and not part_d.get("_manual_repeat"):
         rep = 0.5
@@ -108,6 +117,9 @@ def compute_part_heads_config(
     if not mode:
         head_m = re.search(r'[\[\(\{]\s*(\d+)[\s-]*(?:h|head|heads)\b', target, re.I) or re.search(r'\b(\d+)[\s-]*(?:h|head|heads)\b', target, re.I)
         detected_heads = int(head_m.group(1)) if head_m else None
+
+        third_h = max(1, def_h // 3)
+        nine_h = round(def_h / 3.0)
 
         is_quarter = bool(
             (abs(rep - 0.25) < 0.05) or
@@ -124,6 +136,7 @@ def compute_part_heads_config(
         width_val = float(part_d.get("width_mm") or 0.0)
         is_double_head_by_width = (width_val > DOUBLE_HEAD_WIDTH_THRESHOLD_MM)
         is_two_color_frame = bool(re.search(r'\b2[\s-]*(?:clr|color|colours|shade)s?\b', target, re.I))
+        has_work_tag = bool(re.search(r'\b(?:work|working|chalta|band|phase)\b', target, re.I))
 
         # Prioritize 2-Color Half Repeat modes so multi-color framing is never superseded by quarter head
         if (is_two_color_frame or is_half_rep) and (is_quarter or is_half_head or is_double_head_by_width or (part_d.get("heads") and int(part_d["heads"]) <= quarter_h)):
@@ -132,12 +145,14 @@ def compute_part_heads_config(
             mode = "half_rep_all"
         elif detected_heads == 4 or bool(re.search(r'\b4[\s-]*h(?:ead)?\b', target, re.I)) or is_quarter:
             mode = "head_4_work"
-        elif detected_heads == 3 or bool(re.search(r'\b3[\s-]*h(?:ead)?\b', target, re.I)):
+        elif detected_heads == 3 or bool(re.search(r'\b3[\s-]*h(?:ead)?\b', target, re.I)) or (detected_heads and detected_heads == third_h and has_work_tag):
             mode = "head_3_work"
-        elif detected_heads == 9 or bool(re.search(r'\b9[\s-]*h(?:ead)?\b', target, re.I)):
+        elif detected_heads == 9 or (detected_heads and detected_heads == nine_h and def_h >= 24) or bool(re.search(r'\b9[\s-]*h(?:ead)?\b', target, re.I)):
             mode = "head_9"
         elif is_half_head or is_double_head_by_width or (part_d.get("heads") and int(part_d["heads"]) <= half_h):
             mode = "1_rep_half"
+        elif detected_heads and 2 <= detected_heads < def_h:
+            mode = "custom"
         else:
             mode = "1_rep_all"
 
@@ -154,8 +169,8 @@ def compute_part_heads_config(
     elif mode == "1_rep_half":
         h = half_h
         thread_h = float(half_h)
-        rate_mult = rep * 2.0  # Party pays full double head stitches rate (2 head payment)
-        dhaaga_mult = rep * 1.0  # Only active 15 heads consume thread (1 head thread)
+        rate_mult = rep * 1.0  # Party pays full stitches × repeat (Step 4273 & G2540 2R verified)
+        dhaaga_mult = rep * (half_h / float(def_h))  # Active half heads consume thread (15H -> half dhaaga per rep)
         width_val = float(part_d.get("width_mm") or 0.0)
         if width_val > DOUBLE_HEAD_WIDTH_THRESHOLD_MM:
             badge = f"{rep:g}R · Double Head ({half_h}H)"
@@ -210,11 +225,12 @@ def compute_part_heads_config(
     elif mode == "half_rep_half":
         h = quarter_h
         thread_h = float(quarter_h)
-        rate_mult = rep * 2.0  # Half repeat with double head = stitches * 1 (rep=0.5 * 2)
-        dhaaga_mult = rep * 1.0  # 1 suit takes half repeat thread
+        rate_mult = rep * 1.0
+        # 2 Colors on Double Head = half of half_rep_all -> (rep * 2) * (quarter_h / def_h) = quarter_h/def_h when rep=0.5!
+        dhaaga_mult = (rep * 2.0) * (quarter_h / float(def_h))
         badge = f"{rep:g}R · 2 Clr Half Head ({quarter_h}H)"
         badge_type = "double"
-        desc = f"{rep:g} Repeat — 2 Colors Half Head ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:g})"
+        desc = f"{rep:g} Repeat — 2 Colors Half Head ({quarter_h} Heads: Stitches × {rate_mult:g}, Dhaaga × {dhaaga_mult:.3g})"
         colors_in_rep = 2
 
     elif mode == "head_9":
@@ -240,8 +256,12 @@ def compute_part_heads_config(
         desc = f"{rep:g} Repeat — 4 Head Mode ({b_col} Colors/Frame, Stitches ÷ {b_col})"
 
     else:
-        # custom
-        h = int(part_d.get("heads", def_h))
+        # custom (use detected head count if not already specified in part_d)
+        custom_default_h = part_d.get("heads")
+        if not custom_default_h:
+            ch_m = re.search(r'[\[\(\{]\s*(\d+)[\s-]*(?:h|head|heads)\b', target, re.I) or re.search(r'\b(\d+)[\s-]*(?:h|head|heads)\b', target, re.I)
+            custom_default_h = int(ch_m.group(1)) if ch_m else def_h
+        h = max(1, int(custom_default_h))
         thread_h = float(h)
         rate_mult = rep * (h / float(def_h))
         dhaaga_mult = rate_mult
@@ -347,7 +367,7 @@ def aggregate_suit_parts(
                 ph["active_heads"] = ph_active_heads
                 ph["head_ratio"] = ph_head_ratio
 
-            eff_dhaaga_mult = w_dhaaga_sum * p_rep
+            eff_dhaaga_mult = w_dhaaga_sum * cfg["repeat"]
             eff_thread_heads = w_thread_heads
             cfg["thread_heads"] = eff_thread_heads
             cfg["dhaaga_mult"] = eff_dhaaga_mult
@@ -491,8 +511,9 @@ def calculate_full_production(
     waste_mult = 1.0 + (waste_pct / 100.0)
 
     b_count = max(1, base_colors_count)
-    suits_per_base_color = int(round(num_pieces / float(b_count)))
-    frames_per_base_color = int(math.ceil(suits_per_base_color / float(max(1, machine_heads))))
+    exact_suits_per_shade = (num_pieces / float(b_count)) if num_pieces > 0 else 0.0
+    suits_per_base_color = max(1, int(round(exact_suits_per_shade))) if num_pieces > 0 else 0
+    frames_per_base_color = int(math.ceil(suits_per_base_color / float(max(1, machine_heads)))) if suits_per_base_color > 0 else 0
 
     cone_rows = []
     total_order_cones_int = 0
@@ -511,7 +532,7 @@ def calculate_full_production(
 
         if is_same:
             if m_1_suit > 0 and num_pieces > 0:
-                exact_cones_per_shade = cones_per_suit * suits_per_base_color * waste_mult
+                exact_cones_per_shade = cones_per_suit * exact_suits_per_shade * waste_mult
                 int_cones_per_shade = max(1, math.ceil(exact_cones_per_shade))
                 total_same_shade_cones = int_cones_per_shade * b_count
             else:
@@ -593,33 +614,15 @@ def calculate_full_production(
             p_rep = float(cfg["repeat"])
             c_in_rep = max(1, cfg.get("colors_in_rep", 1))
 
-            part_heads = max(1, int(cfg.get("heads", def_h)))
-            half_h = max(1, def_h // 2)
-            quarter_h = max(1, def_h // 4)
-            third_h = max(1, def_h // 3)
-
-            # Active frame heads stitching on machine in 1 frame across all colors:
-            if mode in ("half_rep_all", "head_9", "head_4"):
-                active_frame_heads = float(def_h)
-            elif mode in ("1_rep_half", "half_rep_half"):
-                active_frame_heads = float(half_h)
-            elif mode == "head_4_work":
-                active_frame_heads = float(quarter_h)
-            elif mode == "head_3_work":
-                active_frame_heads = float(third_h)
-            elif mode == "custom":
-                active_frame_heads = float(max(1, part_heads))
-            else:
-                active_frame_heads = float(def_h)
-
             # Factory Floor Machine Repeats:
-            # 1 Lot total garments = def_h * b_count
-            # Garments produced per frame = active_frame_heads
-            # In multi-color frames (e.g. half_rep_all, 2 colors/frame):
-            # Machine runs full physical frame covering c_in_rep colors simultaneously.
-            floor_rep_mult = (p_rep * c_in_rep) if c_in_rep > 1 else p_rep
-            p_lot_rep = round((def_h * b_count / float(active_frame_heads)) * floor_rep_mult, 1)
-            p_runs = max(1, int(round(p_lot_rep * float(lots_count)))) if (p_rep > 0 and num_pieces > 0) else 0
+            # - For head_9 (3 clr/frame, rep=1), head_4 (base clr/frame, rep=1), custom: p_rep * (b_count / c_in_rep)
+            # - For standard, Double Head (1_rep_half), Half Repeat (0.5R * 6 = 3R), 4-Head, Multi-Phase:
+            #   p_rep already represents repeats per base color -> p_lot_rep = p_rep * b_count (matches G2535 21R & G2540 12R/3R)
+            if mode in ("head_9", "head_4", "custom") and c_in_rep > 1:
+                p_lot_rep = round(p_rep * (b_count / float(c_in_rep)), 1)
+            else:
+                p_lot_rep = round(p_rep * b_count, 1)
+            p_runs = max(1, int(math.floor(p_lot_rep * float(lots_count) + 0.5))) if (p_rep > 0 and num_pieces > 0) else 0
             p_runs_clr = round(p_runs / float(b_count), 1) if b_count > 0 else p_runs
 
             p_st_suit = int(round(p_st * cfg["rate_st_mult"]))
@@ -685,7 +688,7 @@ def calculate_full_production(
             desc_str = str(row["Description"])
 
             tooling = "Resham (Viscose)"
-            if any(w in f"{code_str} {desc_str}".lower() for w in ["tilla", "sona", "chandi", "zari", "gold"]):
+            if any(w in f"{code_str} {desc_str}".lower() for w in ["tilla", "tila", "sona", "chandi", "zari", "gold"]):
                 tooling = "Tilla (Metallic)"
             elif is_boring_tool(code_str, desc_str):
                 tooling = "Boring Knife"
