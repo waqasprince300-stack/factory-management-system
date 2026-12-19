@@ -130,7 +130,8 @@ def compute_part_heads_config(
         is_half_head = bool(
             (detected_heads and detected_heads == half_h) or
             (part_d.get('heads') and int(part_d['heads']) == half_h) or
-            re.search(r'\b(half[\s-]*heads?|double[\s-]*heads?|double|d[\s/_-]*h|12[\s-]*h(?:ead)?|14[\s-]*h(?:ead)?|15[\s-]*h(?:ead)?|16[\s-]*h(?:ead)?|18[\s-]*h(?:ead)?)\b', target, re.I)
+            re.search(r'\b(half[\s-]*heads?|double[\s-]*heads?|d[\s/_-]*h|12[\s-]*h(?:ead)?|14[\s-]*h(?:ead)?|15[\s-]*h(?:ead)?|16[\s-]*h(?:ead)?|18[\s-]*h(?:ead)?)\b', target, re.I) or
+            re.search(r'\bdouble\b(?!\s*[-]?\s*(?:devise|device|dev|seq|sequin|sequins|sitara|needle|repeat|rep|r\b|border|pati|layer|color|colour|shade|tone|tilla|tila))', target, re.I)
         )
 
         width_val = float(part_d.get("width_mm") or 0.0)
@@ -528,12 +529,13 @@ def calculate_full_production(
         chk_code = info.get("check_code")
 
         cones_per_suit = (m_1_suit / cone_cap_m) if cone_cap_m > 0 else 0.0
+        order_m = m_1_suit * num_pieces * waste_mult
         chk_suffix = f" [Check: {chk_code}]" if chk_code else ""
 
         if is_same:
-            if m_1_suit > 0 and num_pieces > 0:
-                exact_cones_per_shade = cones_per_suit * exact_suits_per_shade * waste_mult
-                int_cones_per_shade = max(1, math.ceil(exact_cones_per_shade))
+            if m_1_suit > 0 and num_pieces > 0 and cone_cap_m > 0:
+                exact_cones_per_shade = (m_1_suit * exact_suits_per_shade * waste_mult) / cone_cap_m
+                int_cones_per_shade = max(1, math.ceil(exact_cones_per_shade - 1e-9))
                 total_same_shade_cones = int_cones_per_shade * b_count
             else:
                 exact_cones_per_shade = 0.0
@@ -554,6 +556,8 @@ def calculate_full_production(
                 "Category": "🟣 Matching (Same)",
                 "Is_Same": True,
                 "1 Suit (m)": round(m_1_suit, 1),
+                "Exact_1_Suit_m": m_1_suit,
+                "Order_Meters": round(order_m, 2),
                 "1 Frame (m)": round(m_1_frame, 0),
                 "Cones / Suit": round(cones_per_suit, 4),
                 "Per Color Cones": f"{int_cones_per_shade} Cones ({suits_per_base_color} suits)" if int_cones_per_shade > 0 else "— (0 Cones)",
@@ -562,9 +566,9 @@ def calculate_full_production(
             })
 
         else:
-            if m_1_suit > 0 and num_pieces > 0:
-                exact_cones_order = cones_per_suit * num_pieces * waste_mult
-                int_cones_order = max(1, math.ceil(exact_cones_order))
+            if m_1_suit > 0 and num_pieces > 0 and cone_cap_m > 0:
+                exact_cones_order = order_m / cone_cap_m
+                int_cones_order = max(1, math.ceil(exact_cones_order - 1e-9))
             else:
                 exact_cones_order = 0.0
                 int_cones_order = 0
@@ -584,6 +588,8 @@ def calculate_full_production(
                 "Category": "🔵 Common Dhaaga",
                 "Is_Same": False,
                 "1 Suit (m)": round(m_1_suit, 1),
+                "Exact_1_Suit_m": m_1_suit,
+                "Order_Meters": round(order_m, 2),
                 "1 Frame (m)": round(m_1_frame, 0),
                 "Cones / Suit": round(cones_per_suit, 4),
                 "Per Color Cones": f"— ({lot_label})" if int_cones_order > 0 else "— (0 Cones)",

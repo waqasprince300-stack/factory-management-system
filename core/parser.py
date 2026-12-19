@@ -476,11 +476,8 @@ def _extract_page_data(p, clean_name: str, page_idx: int = 0) -> dict:
         if any(k in left_text.lower() for k in ["total thread", "thread usage", "total bobbin", "height", "width", "stitches", "zoom", "colorway"]):
             continue
 
-        # Match needle number and code (e.g. '6. 3156' or '1. 3084 Golden Mate 5 MM')
-        if in_overflow_col:
-            row_match = re.match(r'^\s*(\d+)\.\s+([A-Za-z0-9_\-\#]+)(?:\s+(.*?))?$', left_text)
-        else:
-            row_match = re.search(r'(\d+)\.\s+([A-Za-z0-9_\-\#]+)(?:\s+(.*?))?$', left_text)
+        # Match rightmost needle number and code (e.g. '6. 3156', '1. same+1128 cd', '(425) 4. 3156')
+        row_match = re.search(r'^(?:.*\s)?(\d+)\.\s+(\S+)(?:\s+(.*?))?$', left_text)
         if row_match:
             needle = int(row_match.group(1))
             if in_overflow_col and not (1 <= needle <= 25):
@@ -757,6 +754,14 @@ def parse_wilcom_pdf(file_bytes: bytes, filename: str) -> list[dict]:
 
         if not parts_list:
             raise ValueError("PDF se koi design ya stitches read nahi ho sakay.")
+
+        # Auto-detected Stop phases are kept INACTIVE (saved as backup) so that a simple
+        # 'Stop' command in Wilcom never silently reduces dhaaga to 1-of-4 heads.
+        # User activates them explicitly by selecting "Multi-Phase" mode.
+        for prt in parts_list:
+            if prt.get("phases"):
+                prt["_backup_phases"] = list(prt["phases"])
+                prt["phases"] = []
 
         return parts_list
 
