@@ -68,8 +68,8 @@ def extract_repeat_from_text(text: str) -> float:
     if m:
         return float(m.group(1)) + 0.25
 
-    # 2. Prefix pattern: Repeat: 7, Repeats: 1.5, Repeat 1+half, Rpeat: 7
-    m = re.search(r'\b(?:repeat|repeats|rpeat|rpeats)\s*[:=\-]?\s*(\d+(?:\.\d+)?(?:\s*\+\s*(?:half|1/2|quarter|1/4))?|\bhalf\b|\bdouble\b|\bquarter\b)(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I)
+    # 2. Prefix pattern: Repeat: 7, Repeats: 1.5, Repeat 1+half, Rpeat: 7, Rpt: 2
+    m = re.search(r'\b(?:repeat|repeats|rpeat|rpeats|rpt|rpts|rep|reps)\s*[:=\-]?\s*(\d+(?:\.\d+)?(?:\s*\+\s*(?:half|1/2|quarter|1/4))?|\bhalf\b|\bdouble\b|\bquarter\b)(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I)
     if m:
         return parse_repeat_token(m.group(1))
 
@@ -89,9 +89,9 @@ def extract_repeat_from_text(text: str) -> float:
         if 0 < val <= 100:
             return val
 
-    # 4. Unbracketed suffix: 7 R, 7-R, 7R, 1.5 R, 0.5 R, 7 Repeat, Half R, Double R
+    # 4. Unbracketed suffix: 7 R, 7-R, 7R, 2rpt, 2 rpI, 1.5 R, 0.5 R, 7 Repeat, Half R, Double R
     # Words like 'Double Head' must NOT match 'double' as a repeat; reject huge design/shade numbers like 1111-R (>50)
-    for m in re.finditer(r'\b(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)\s*(?:-?\s*(?:r|repeat|repeats|rpeat|rpeats|rept|times|chakkar|chaker)\b|x\b)', t_clean, re.I):
+    for m in re.finditer(r'\b(\d+(?:\.\d+)?|\bhalf\b|\bdouble\b|\bquarter\b|1/2|1/4)\s*(?:-?\s*(?:r|rpt|rpts|rep|reps|rpi|rpl|repeat|repeats|rpeat|rpeats|rept|times|chakkar|chaker)\b|x\b)', t_clean, re.I):
         token = m.group(1).lower()
         if token in ("half", "1/2"):
             return 0.5
@@ -105,7 +105,7 @@ def extract_repeat_from_text(text: str) -> float:
 
     # 5. Standalone double / half / quarter repeat words:
     # Explicit 'double repeat' only - standalone 'double' or 'double head' is a machine head tag, NOT repeat multiplier!
-    if re.search(r'(?<!\d)(?<!\+)\bdouble\s+(?:repeat|rpeat|chaker|chakkar)\b', t_clean, re.I):
+    if re.search(r'(?<!\d)(?<!\+)\bdouble\s+(?:repeat|rpeat|rpt|rpts|rep|chaker|chakkar)\b', t_clean, re.I):
         return 2.0
     if re.search(r'(?<!\d)(?<!\+)\b(?:half|0\.5)\b(?!\s*[-]?\s*(?:head|heads|h\b))', t_clean, re.I):
         return 0.5

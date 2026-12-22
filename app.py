@@ -5,14 +5,15 @@ Simple, fast & 100% accurate thread/cone calculator for embroidery factories.
 
 import hashlib
 import html
+import json
 import math
 import re
 import urllib.parse
 import uuid
 import importlib
 
-import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 # Reload core modules so updates in core/ are always fresh without restarting server
 import core.config
@@ -197,42 +198,41 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [class*="css"] {{
     background: var(--hero-grad);
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 16px;
-    padding: 18px 24px;
+    padding: 16px 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
     box-shadow: var(--shadow);
-    margin-bottom: 14px;
 }}
-.hero-left {{ display: flex; align-items: center; gap: 14px; }}
+.hero-left {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .hero-icon {{
-    width: 48px; height: 48px; border-radius: 13px;
+    width: 46px; height: 46px; border-radius: 12px;
     background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
     display: flex; align-items: center; justify-content: center;
-    font-size: 1.55rem; box-shadow: 0 6px 16px rgba(245, 158, 11, 0.35);
+    font-size: 1.5rem; box-shadow: 0 6px 16px rgba(245, 158, 11, 0.35);
     flex-shrink: 0;
 }}
 .hero-title {{
-    font-size: 1.38rem; font-weight: 800; color: #ffffff !important;
+    font-size: 1.35rem; font-weight: 800; color: #ffffff !important;
     letter-spacing: -0.02em; line-height: 1.15;
 }}
 .hero-sub {{
-    font-size: 0.84rem; color: #cbd5e1 !important; margin-top: 3px; font-weight: 500;
+    font-size: 0.83rem; color: #cbd5e1 !important; margin-top: 3px; font-weight: 500;
 }}
 .hero-pill {{
     background: rgba(245, 158, 11, 0.16);
     border: 1px solid rgba(245, 158, 11, 0.42);
     color: #fbbf24 !important;
-    font-size: 0.74rem; font-weight: 800; letter-spacing: 0.04em;
+    font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em;
     text-transform: uppercase; padding: 5px 12px; border-radius: 999px;
-    white-space: nowrap;
+    white-space: nowrap; flex-shrink: 0;
 }}
 
 /* Section Headings */
 .sec-head {{
     display: flex; align-items: center; gap: 10px;
-    margin: 18px 0 10px 0;
+    margin: 20px 0 10px 0;
 }}
 .sec-num {{
     width: 26px; height: 26px; border-radius: 8px;
@@ -247,13 +247,50 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [class*="css"] {{
     letter-spacing: -0.01em;
 }}
 
-/* Streamlit Input & Widget Polish */
-label, [data-testid="stWidgetLabel"] p {{
+/* Complete Light & Dark Widget Styling */
+label, [data-testid="stWidgetLabel"] p,
+[data-testid="stRadio"] label p,
+[data-testid="stCheckbox"] label p {{
     color: var(--text-sec) !important;
-    font-size: 0.80rem !important;
+    font-size: 0.82rem !important;
     font-weight: 700 !important;
 }}
-[data-testid="stNumberInput"] input,
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {{
+    color: var(--text-muted) !important;
+}}
+[data-testid="stNumberInputContainer"] {{
+    background-color: var(--input-bg) !important;
+    border: 1.5px solid var(--border-strong) !important;
+    border-radius: 10px !important;
+    overflow: hidden;
+}}
+[data-testid="stNumberInputContainer"]:focus-within {{
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft) !important;
+}}
+[data-testid="stNumberInput"] input {{
+    background-color: transparent !important;
+    color: var(--text) !important;
+    border: none !important;
+    font-family: 'JetBrains Mono', monospace !important;
+    font-weight: 700 !important;
+}}
+button[data-testid="stNumberInputStepDown"],
+button[data-testid="stNumberInputStepUp"] {{
+    background-color: var(--bg-subtle) !important;
+    color: var(--text) !important;
+    border: none !important;
+    border-left: 1px solid var(--border) !important;
+}}
+button[data-testid="stNumberInputStepDown"]:hover,
+button[data-testid="stNumberInputStepUp"]:hover {{
+    background-color: var(--accent-soft) !important;
+    color: var(--accent) !important;
+}}
+button[data-testid="stNumberInputStepDown"] svg,
+button[data-testid="stNumberInputStepUp"] svg {{
+    fill: var(--text-sec) !important;
+}}
 [data-testid="stTextInput"] input,
 [data-testid="stTextArea"] textarea {{
     background-color: var(--input-bg) !important;
@@ -263,7 +300,6 @@ label, [data-testid="stWidgetLabel"] p {{
     font-family: 'JetBrains Mono', monospace !important;
     font-weight: 600 !important;
 }}
-[data-testid="stNumberInput"] input:focus,
 [data-testid="stTextInput"] input:focus,
 [data-testid="stTextArea"] textarea:focus {{
     border-color: var(--accent) !important;
@@ -276,6 +312,31 @@ label, [data-testid="stWidgetLabel"] p {{
     border-radius: 10px !important;
     font-weight: 600 !important;
 }}
+[data-baseweb="select"] span, [data-baseweb="select"] svg {{
+    color: var(--text) !important;
+    fill: var(--text-sec) !important;
+}}
+/* Selectbox Dropdown Menu (Critical for Dark Mode) */
+[data-baseweb="popover"],
+[data-baseweb="popover"] > div,
+[data-baseweb="menu"],
+ul[role="listbox"] {{
+    background-color: var(--bg-surface) !important;
+    color: var(--text) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: 10px !important;
+    box-shadow: var(--shadow) !important;
+}}
+li[role="option"] {{
+    background-color: var(--bg-surface) !important;
+    color: var(--text) !important;
+    font-weight: 600 !important;
+}}
+li[role="option"]:hover, li[role="option"][aria-selected="true"] {{
+    background-color: var(--accent-soft) !important;
+    color: var(--accent) !important;
+}}
+/* File Uploader Dropzone & Uploaded Files */
 [data-testid="stFileUploaderDropzone"] {{
     background: var(--bg-surface) !important;
     border: 2px dashed var(--border-strong) !important;
@@ -287,12 +348,30 @@ label, [data-testid="stWidgetLabel"] p {{
     border-color: var(--accent) !important;
     background: var(--bg-elevated) !important;
 }}
+[data-testid="stFileUploaderDropzoneInstructions"],
+[data-testid="stFileUploaderDropzoneInstructions"] span,
+[data-testid="stFileUploaderDropzoneInstructions"] small {{
+    color: var(--text-sec) !important;
+}}
+[data-testid="stFileUploaderDropzone"] svg {{
+    fill: var(--accent) !important;
+    color: var(--accent) !important;
+}}
+[data-testid="stFileUploaderFile"],
+[data-testid="stFileUploaderFileName"],
+[data-testid="stFileUploaderFileData"] small {{
+    color: var(--text-sec) !important;
+}}
+[data-testid="stFileUploaderDeleteBtn"] svg {{
+    fill: var(--text-muted) !important;
+}}
+/* Bordered Containers & Expanders */
 [data-testid="stVerticalBlockBorderWrapper"] {{
     background: var(--bg-surface) !important;
     border: 1px solid var(--border) !important;
     border-radius: 14px !important;
     box-shadow: var(--shadow-sm) !important;
-    padding: 4px 6px !important;
+    padding: 6px 10px !important;
 }}
 .stButton > button {{
     background: var(--bg-surface) !important;
@@ -311,6 +390,189 @@ label, [data-testid="stWidgetLabel"] p {{
     background: var(--bg-surface) !important;
     border: 1px solid var(--border) !important;
     border-radius: 12px !important;
+}}
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary p {{
+    color: var(--text) !important;
+    font-weight: 700 !important;
+}}
+[data-testid="stExpander"] summary svg {{
+    fill: var(--text-sec) !important;
+    color: var(--text-sec) !important;
+}}
+/* Code Block (WhatsApp Preview) in Both Themes */
+[data-testid="stCode"],
+[data-testid="stCode"] pre {{
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 11px !important;
+}}
+[data-testid="stCode"] code {{
+    color: var(--text) !important;
+    font-family: 'JetBrains Mono', monospace !important;
+    font-size: 0.86rem !important;
+}}
+[data-testid="stCode"] button {{
+    color: var(--text-sec) !important;
+}}
+
+/* KPI Grid (Desktop: 3 cols | Mobile: Featured full-width + 2 side-by-side) */
+.kpi-grid {{
+    display: grid;
+    grid-template-columns: 1.35fr 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 4px;
+}}
+.mob-sub {{
+    display: none;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    margin-top: 3px;
+    line-height: 1.35;
+}}
+
+/* Keep radio aligned cleanly with adjacent number inputs */
+[data-testid="stRadio"] > div[role="radiogroup"] {{
+    min-height: 40px;
+    align-items: center;
+    gap: 10px !important;
+}}
+/* Hidden layout hook containers (zero visual height/gap) */
+[data-testid="stElementContainer"]:has(.mob-hook) {{
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}}
+/* Inline Order Summary Tile inside Settings Card */
+.order-mini-box {{
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 10px;
+    padding: 7px 10px;
+    min-height: 42px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    margin-top: 24px;
+    line-height: 1.25;
+}}
+.order-mini-top {{
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.88rem; font-weight: 800; color: var(--accent);
+    white-space: nowrap;
+}}
+.order-mini-sub {{
+    font-size: 0.72rem; font-weight: 700; color: var(--text-sec);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
+
+/* Mobile Responsive Adjustments (Phone & Tablet Optimized) */
+@media (max-width: 768px) {{
+    .block-container {{
+        padding: 0.45rem 0.45rem 1.8rem 0.45rem !important;
+        max-width: 100% !important;
+    }}
+    [data-testid="stVerticalBlock"] {{
+        gap: 0.5rem !important;
+    }}
+    [data-testid="stVerticalBlockBorderWrapper"] {{
+        padding: 8px 9px !important;
+        border-radius: 12px !important;
+    }}
+    .hero-bar {{ padding: 10px 12px; gap: 9px; border-radius: 12px; }}
+    .hero-icon {{ width: 34px; height: 34px; font-size: 1.15rem; border-radius: 9px; }}
+    .hero-title {{ font-size: 1.0rem; }}
+    .hero-sub {{ font-size: 0.72rem; }}
+    .hero-pill {{ display: none; }}
+    .sec-head {{ margin: 12px 0 6px 0; }}
+    .sec-title {{ font-size: 0.92rem; }}
+    .part-head {{ gap: 5px; padding-bottom: 6px; margin-bottom: 6px; }}
+    .part-name {{ font-size: 0.92rem; }}
+    .chip {{ font-size: 0.69rem; padding: 2px 7px; }}
+    [data-testid="stNumberInput"] input,
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea {{
+        font-size: 16px !important;
+        padding: 6px 8px !important;
+    }}
+    button[data-testid="stNumberInputStepDown"],
+    button[data-testid="stNumberInputStepUp"] {{
+        width: 30px !important;
+        min-width: 30px !important;
+        padding: 0 !important;
+    }}
+    [data-testid="stFileUploaderDropzone"] {{
+        padding: 10px 12px !important;
+    }}
+    .stButton > button {{
+        min-height: 42px !important;
+        padding: 4px 10px !important;
+    }}
+    .order-mini-box {{
+        margin-top: 22px;
+        padding: 5px 8px;
+    }}
+}}
+@media (max-width: 640px) {{
+    /* Keep Hero + Theme Toggle cleanly side-by-side on mobile */
+    [data-testid="stHorizontalBlock"]:has(.mob-hero-row) {{
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) 92px !important;
+        gap: 6px !important;
+        align-items: center !important;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-hero-row) > [data-testid="stColumn"] {{
+        width: auto !important; min-width: 0 !important; flex: none !important;
+    }}
+    /* 2-Column Symmetric Grid for Settings (eliminates 7-row vertical bloat!) */
+    [data-testid="stHorizontalBlock"]:has(.mob-2col-row) {{
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px 10px !important;
+        align-items: end !important;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-2col-row) > [data-testid="stColumn"] {{
+        width: auto !important; min-width: 0 !important; flex: none !important;
+    }}
+    /* Compact Part Card Controls: Head Setting full width -> Repeat + ✕ side-by-side -> Stats full width */
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) {{
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) 48px !important;
+        gap: 8px !important;
+        align-items: end !important;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) > [data-testid="stColumn"] {{
+        width: auto !important; min-width: 0 !important; flex: none !important;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) > [data-testid="stColumn"]:nth-child(1) {{
+        grid-column: 1 / -1 !important; order: 1;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) > [data-testid="stColumn"]:nth-child(2) {{
+        grid-column: 1 / 2 !important; order: 2;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) > [data-testid="stColumn"]:nth-child(4) {{
+        grid-column: 2 / 3 !important; order: 3;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.mob-part-ctrl) > [data-testid="stColumn"]:nth-child(3) {{
+        grid-column: 1 / -1 !important; order: 4;
+    }}
+    .kpi-grid {{
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+    }}
+    .kpi-card {{ padding: 12px 13px; border-radius: 12px; }}
+    .kpi-card.featured {{ grid-column: 1 / -1; }}
+    .kpi-card .lbl {{ font-size: 0.68rem; }}
+    .kpi-card .val {{ font-size: 1.5rem; }}
+    .kpi-card.featured .val {{ font-size: 1.85rem; }}
+    .kpi-card .sub {{ font-size: 0.74rem; }}
+    .col-hide-sm {{ display: none !important; }}
+    .mob-sub {{ display: block; }}
+    table.dt {{ font-size: 0.85rem; }}
+    table.dt thead th, table.dt tbody td {{ padding: 8px 7px; }}
+    .cone-pill {{ font-size: 0.90rem; padding: 3px 9px; }}
+    .order-mini-box {{ margin-top: 0; }}
 }}
 
 /* Summary Strip below Settings */
@@ -518,7 +780,8 @@ with h_col1:
     </div>
     """, unsafe_allow_html=True)
 with h_col2:
-    t_btn_lbl = "☀️ Light Mode" if is_dark else "🌙 Dark Mode"
+    st.markdown('<span class="mob-hook mob-hero-row"></span>', unsafe_allow_html=True)
+    t_btn_lbl = "☀️ Light" if is_dark else "🌙 Dark"
     if st.button(t_btn_lbl, key="theme_toggle", width="stretch"):
         new_t = "Light" if is_dark else "Dark"
         st.session_state.theme_mode = new_t
@@ -549,13 +812,14 @@ with c_reset:
         st.rerun()
 
 # ═══════════════════════════════════════════════════════════════════════════
-# STEP 2: ORDER & MACHINE SETTINGS (SINGLE CLEAN ROW)
+# STEP 2: ORDER & MACHINE SETTINGS (4x2 DESKTOP / COMPACT 2x4 MOBILE)
 # ═══════════════════════════════════════════════════════════════════════════
 st.markdown('<div class="sec-head"><span class="sec-num">2</span><span class="sec-title">Machine &amp; Order Settings</span></div>', unsafe_allow_html=True)
 with st.container(border=True):
-    s1, s2, s3, s4, s5, s6 = st.columns([1.05, 1.05, 2.25, 1.0, 1.15, 0.95])
+    r1_c1, r1_c2, r1_c3, r1_c4 = st.columns([1.0, 1.0, 1.0, 1.0], gap="small")
 
-    with s1:
+    with r1_c1:
+        st.markdown('<span class="mob-hook mob-2col-row"></span>', unsafe_allow_html=True)
         machine_heads = st.number_input(
             "Machine Heads", min_value=1, max_value=120,
             value=int(st.session_state.saved_heads), step=1,
@@ -566,7 +830,7 @@ with st.container(border=True):
             st.query_params["heads"] = str(machine_heads)
             st.rerun()
 
-    with s2:
+    with r1_c2:
         base_colors_count = st.number_input(
             "Base Shades", min_value=1, max_value=30,
             value=int(st.session_state.saved_shades), step=1,
@@ -577,43 +841,45 @@ with st.container(border=True):
 
     pieces_per_lot = machine_heads * base_colors_count
 
-    with s3:
-        q1, q2 = st.columns([1.0, 1.25])
-        with q1:
-            lots_mode = st.radio("Order Unit", ["Lots", "Suits"], index=0, horizontal=True)
-        with q2:
-            if lots_mode == "Lots":
-                lots_count = st.number_input(
-                    "Kul Lots", min_value=0.5, max_value=50.0,
-                    value=max(0.5, min(50.0, float(st.session_state.saved_lots))), step=0.5,
-                    help=f"1 Lot = {pieces_per_lot} Suits ({base_colors_count} Shades × {machine_heads} Heads)",
-                )
-                if lots_count != st.session_state.saved_lots:
-                    st.session_state.saved_lots = lots_count
-                    st.query_params["lots"] = f"{lots_count:g}"
-                num_pieces = max(1, int(math.floor(pieces_per_lot * lots_count + 0.5)))
-                st.session_state.saved_suits = num_pieces
-            else:
-                default_suits = int(st.session_state.get("saved_suits") or max(1, pieces_per_lot))
-                num_pieces = st.number_input(
-                    "Kul Suits", min_value=1, max_value=100000,
-                    value=max(1, min(100000, default_suits)), step=1,
-                )
-                st.session_state.saved_suits = num_pieces
-                lots_count = num_pieces / float(max(1, pieces_per_lot))
+    with r1_c3:
+        lots_mode = st.radio("Order Unit", ["Lots", "Suits"], index=0, horizontal=True)
+
+    with r1_c4:
+        if lots_mode == "Lots":
+            lots_count = st.number_input(
+                "Kul Lots", min_value=0.5, max_value=50.0,
+                value=max(0.5, min(50.0, float(st.session_state.saved_lots))),
+                step=0.5, format="%.1f",
+                help=f"1 Lot = {pieces_per_lot} Suits ({base_colors_count} Shades × {machine_heads} Heads)",
+            )
+            if lots_count != st.session_state.saved_lots:
+                st.session_state.saved_lots = lots_count
+                st.query_params["lots"] = f"{lots_count:g}"
+            num_pieces = max(1, int(math.floor(pieces_per_lot * lots_count + 0.5)))
+            st.session_state.saved_suits = num_pieces
+        else:
+            default_suits = int(st.session_state.get("saved_suits") or max(1, pieces_per_lot))
+            num_pieces = st.number_input(
+                "Kul Suits", min_value=1, max_value=100000,
+                value=max(1, min(100000, default_suits)), step=1,
+            )
+            st.session_state.saved_suits = num_pieces
+            lots_count = num_pieces / float(max(1, pieces_per_lot))
 
     lots_disp = round(lots_count, 2)
 
-    with s4:
+    r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([1.0, 1.0, 1.0, 1.0], gap="small")
+    with r2_c1:
+        st.markdown('<span class="mob-hook mob-2col-row"></span>', unsafe_allow_html=True)
         cone_unit = st.selectbox("Cone Unit", ["Meters", "Yards"], index=0)
-    with s5:
+    with r2_c2:
         default_cap = DEFAULT_CONE_CAPACITY_METERS if cone_unit == "Meters" else DEFAULT_CONE_CAPACITY_YARDS
         cone_capacity_val = st.number_input(
             f"1 Cone ({'m' if cone_unit == 'Meters' else 'yd'})",
             min_value=100.0, max_value=50000.0,
-            value=float(default_cap), step=100.0,
+            value=float(default_cap), step=100.0, format="%.0f",
         )
-    with s6:
+    with r2_c3:
         waste_pct = st.number_input(
             "Wastage %", min_value=0.0, max_value=30.0,
             value=float(st.session_state.saved_waste), step=1.0, format="%.1f",
@@ -621,19 +887,14 @@ with st.container(border=True):
         if waste_pct != st.session_state.saved_waste:
             st.session_state.saved_waste = waste_pct
             st.query_params["waste"] = f"{waste_pct:.1f}"
-
-st.markdown(
-    f'<div class="order-strip">'
-    f'<span>📦 Order: <b>{num_pieces} Suits</b> ({lots_disp:g} Lots)</span>'
-    f'<span class="strip-dot">•</span>'
-    f'<span>🏭 1 Lot: <b>{pieces_per_lot} Suits</b> ({machine_heads}H × {base_colors_count} Shades)</span>'
-    f'<span class="strip-dot">•</span>'
-    f'<span>🎨 Har Shade: <b>{round(num_pieces / float(base_colors_count), 2):g} Suits</b></span>'
-    f'<span class="strip-dot">•</span>'
-    f'<span>🧵 Cone: <b>{cone_capacity_val:,.0f} {"m" if cone_unit == "Meters" else "yd"}</b> (Wastage {waste_pct:g}%)</span>'
-    f'</div>',
-    unsafe_allow_html=True,
-)
+    with r2_c4:
+        st.markdown(
+            f'<div class="order-mini-box">'
+            f'<div class="order-mini-top">📦 {num_pieces} Suits ({lots_disp:g}L)</div>'
+            f'<div class="order-mini-sub">1 Lot = {pieces_per_lot} • {round(num_pieces / float(base_colors_count), 2):g}/shade</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
 
 # ═══════════════════════════════════════════════════════════════════════════
 # PARSE UPLOADS
@@ -835,20 +1096,22 @@ for p_key in part_keys:
                         p["thread_colors"] = update_image_thread_colors(int(p.get("stitches", 60000)), new_pre)
                     st.rerun()
 
-        cc1, cc2, cc3, cc4 = st.columns([3.6, 1.0, 3.9, 0.55], vertical_alignment="bottom")
+        cc1, cc2, cc3, cc4 = st.columns([3.5, 1.25, 3.7, 0.55], vertical_alignment="bottom")
         with cc1:
+            st.markdown('<span class="mob-hook mob-part-ctrl"></span>', unsafe_allow_html=True)
             opts = get_part_mode_options(
                 machine_heads, base_colors_count,
                 has_phases=True,
                 phase_heads=cfg.get("thread_heads", 0.0) if p.get("phases") else 0.0,
             )
             okeys = list(opts.keys())
-            sel_label = st.selectbox(
-                "Head Setting", [opts[k] for k in okeys],
+            new_mode = st.selectbox(
+                "Head Setting",
+                options=okeys,
+                format_func=lambda k: opts[k],
                 index=okeys.index(mode) if mode in okeys else 0,
                 key=f"mode_sel_{p_key}",
             )
-            new_mode = okeys[[opts[k] for k in okeys].index(sel_label)]
             if new_mode != mode:
                 if new_mode != "multi_phase" and p.get("phases"):
                     p["_backup_phases"] = list(p["phases"])
@@ -856,13 +1119,15 @@ for p_key in part_keys:
                 elif new_mode == "multi_phase" and not p.get("phases"):
                     p["phases"] = p.get("_backup_phases") or [_new_phase(1, st_raw, end=len(p.get("stops_data", [])) or 1)]
                 if new_mode in ("half_rep_all", "half_rep_half"):
-                    if abs(float(p.get("repeat", 1.0)) - 1.0) < 0.001:
+                    if abs(float(p.get("repeat", 1.0)) - 1.0) < 0.001 and (not p.get("_manual_repeat") or p.get("_mode_set_repeat")):
                         p["repeat"] = 0.5
                         p["_manual_repeat"] = True
+                        p["_mode_set_repeat"] = True
                 elif mode in ("half_rep_all", "half_rep_half"):
-                    if abs(float(p.get("repeat", 1.0)) - 0.5) < 0.001:
+                    if abs(float(p.get("repeat", 1.0)) - 0.5) < 0.001 and (not p.get("_manual_repeat") or p.get("_mode_set_repeat")):
                         p["repeat"] = 1.0
                         p["_manual_repeat"] = True
+                        p["_mode_set_repeat"] = True
                 p["mode"] = new_mode
                 p["_manual_mode"] = True
                 st.rerun()
@@ -874,16 +1139,9 @@ for p_key in part_keys:
             if abs(new_rep - rep) > 0.001:
                 p["repeat"] = new_rep
                 p["_manual_repeat"] = True
+                p.pop("_mode_set_repeat", None)
                 st.rerun()
         with cc3:
-            if mode == "custom":
-                ch = st.number_input(
-                    "Chalne wale Heads", min_value=1, max_value=120,
-                    value=int(p.get("heads", machine_heads)), step=1, key=f"ch_{p_key}",
-                )
-                if ch != int(p.get("heads", machine_heads)):
-                    p["heads"] = ch
-                    st.rerun()
             st.markdown(
                 f'<div class="part-stats">'
                 f'<div class="part-stats-row">'
@@ -901,6 +1159,17 @@ for p_key in part_keys:
         with cc4:
             if st.button("✕", key=f"del_{p_key}", width="stretch", help="Part hatayein"):
                 to_delete = p_key
+
+        if mode == "custom":
+            cu1, _ = st.columns([2.0, 7.0])
+            with cu1:
+                ch = st.number_input(
+                    "Chalne wale Heads (Custom)", min_value=1, max_value=120,
+                    value=int(p.get("heads", machine_heads)), step=1, key=f"ch_{p_key}",
+                )
+                if ch != int(p.get("heads", machine_heads)):
+                    p["heads"] = ch
+                    st.rerun()
 
         # Multi-Phase (4-Head stop working) controls — only when selected
         if p.get("mode") == "multi_phase" and p.get("phases"):
@@ -1000,38 +1269,30 @@ waste_mult = 1.0 + waste_pct / 100.0
 unit_lbl = "m" if cone_unit == "Meters" else "yd"
 
 # ═══════════════════════════════════════════════════════════════════════════
-# STEP 4: DHAAGA RESULT (KPI CARDS + MODERN TABLE)
+# STEP 4: DHAAGA RESULT (RESPONSIVE KPI GRID + ZERO-SCROLL MOBILE TABLE)
 # ═══════════════════════════════════════════════════════════════════════════
 st.markdown('<div class="sec-head"><span class="sec-num">4</span><span class="sec-title">Dhaaga Result</span></div>', unsafe_allow_html=True)
 
-r1, r2, r3 = st.columns([1.35, 1.0, 1.0], gap="medium")
-with r1:
-    st.markdown(
-        f'<div class="kpi-card featured">'
-        f'<div class="lbl">🧵 Kul Dhaaga Cones</div>'
-        f'<div class="val">{total_cones} Cones</div>'
-        f'<div class="sub">Common: <b>{results["total_common_cones"]}</b> &nbsp;|&nbsp; Matching: <b>{results["total_same_cones"]}</b></div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-with r2:
-    st.markdown(
-        f'<div class="kpi-card blue">'
-        f'<div class="lbl">📦 Order Quantity</div>'
-        f'<div class="val">{num_pieces} Suits</div>'
-        f'<div class="sub">{lots_disp:g} Lots &nbsp;•&nbsp; {base_colors_count} Shades ({round(suits_per_shade, 2):g}/shade)</div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-with r3:
-    st.markdown(
-        f'<div class="kpi-card emerald">'
-        f'<div class="lbl">⚙️ Machine Repeats</div>'
-        f'<div class="val">{total_runs}</div>'
-        f'<div class="sub">{machine_heads} Heads Machine &nbsp;•&nbsp; {len(st.session_state.parts)} Parts</div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+st.markdown(
+    f'<div class="kpi-grid">'
+    f'<div class="kpi-card featured">'
+    f'<div class="lbl">🧵 Kul Dhaaga Cones</div>'
+    f'<div class="val">{total_cones} Cones</div>'
+    f'<div class="sub">Common: <b>{results["total_common_cones"]}</b> &nbsp;|&nbsp; Matching: <b>{results["total_same_cones"]}</b></div>'
+    f'</div>'
+    f'<div class="kpi-card blue">'
+    f'<div class="lbl">📦 Order Quantity</div>'
+    f'<div class="val">{num_pieces} Suits</div>'
+    f'<div class="sub">{lots_disp:g} Lots • {base_colors_count} Shades</div>'
+    f'</div>'
+    f'<div class="kpi-card emerald">'
+    f'<div class="lbl">⚙️ Machine Repeats</div>'
+    f'<div class="val">{total_runs}</div>'
+    f'<div class="sub">{machine_heads}H Machine • {len(st.session_state.parts)} Parts</div>'
+    f'</div>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
 
 rows_html = []
 sum_order_m = 0.0
@@ -1040,68 +1301,93 @@ for r in cone_rows:
     order_m = float(r.get("Order_Meters", m1 * num_pieces * waste_mult))
     if r["Is_Same"]:
         per_clr = re.search(r'(\d+)\s*Cones', str(r["Per Color Cones"]))
-        detail = f'{per_clr.group(1) if per_clr else 0} cones × {base_colors_count} shades'
+        per_n = per_clr.group(1) if per_clr else "0"
+        detail = f'{per_n} cones × {base_colors_count} shades'
         tag = '<span class="tag-same">Matching</span>'
+        mob_note = f'Matching • {per_n}/clr • {m1:,.1f}m'
     else:
         detail = f'{num_pieces} suits ek saath'
         tag = '<span class="tag-common">Common</span>'
+        mob_note = f'Common • {m1:,.1f}m/suit'
     sum_order_m += order_m
     chk = r.get("Check_Code")
     chk_txt = (
-        f' <span class="chip chip-amber">Check: {html.escape(str(chk))}</span>'
+        f' <span class="chip chip-amber">Chk: {html.escape(str(chk))}</span>'
         if chk and str(chk).lower() not in ("none", "nan", "")
+        else ""
+    )
+    code_s = str(r["Code"]).strip()
+    desc_s = str(r["Description"]).strip()
+    mob_desc = (
+        f'{html.escape(desc_s)} • '
+        if desc_s and desc_s.lower() != code_s.lower() and desc_s.lower() not in ("cd", "none", "n/a", "-")
         else ""
     )
     order_disp = order_m if cone_unit == "Meters" else order_m / YARDS_TO_METERS
     rows_html.append(
         f'<tr>'
-        f'<td style="font-family:\'JetBrains Mono\',monospace; color:var(--text-muted); font-weight:700;">N#{r["Needle"]}</td>'
-        f'<td><b style="font-family:\'JetBrains Mono\',monospace;">{html.escape(str(r["Code"]))}</b>{chk_txt}</td>'
-        f'<td><strong>{html.escape(str(r["Description"]))}</strong></td>'
-        f'<td>{tag}</td>'
-        f'<td class="num">{m1:,.1f} m</td>'
-        f'<td class="num">{order_disp:,.0f} {unit_lbl}</td>'
-        f'<td style="color:var(--text-sec); font-size:0.83rem;">{detail}</td>'
+        f'<td style="font-family:\'JetBrains Mono\',monospace; color:var(--text-muted); font-weight:700; white-space:nowrap;">N#{r["Needle"]}</td>'
+        f'<td>'
+        f'<b style="font-family:\'JetBrains Mono\',monospace;">{html.escape(code_s)}</b>{chk_txt}'
+        f'<div class="mob-sub">{mob_desc}{mob_note}</div>'
+        f'</td>'
+        f'<td class="col-hide-sm"><strong>{html.escape(desc_s)}</strong></td>'
+        f'<td class="col-hide-sm">{tag}</td>'
+        f'<td class="num col-hide-sm">{m1:,.1f} m</td>'
+        f'<td class="num col-hide-sm">{order_disp:,.0f} {unit_lbl}</td>'
+        f'<td class="col-hide-sm" style="color:var(--text-sec); font-size:0.83rem;">{detail}</td>'
         f'<td class="num"><span class="cone-pill">{r["Kul Cones (🧵)"]}</span></td>'
         f'</tr>'
     )
 
-sum_disp = sum_order_m if cone_unit == "Meters" else sum_order_m / YARDS_TO_METERS
-st.markdown(
-    '<div class="table-wrap"><table class="dt"><thead><tr>'
-    '<th>Sooi</th><th>Code</th><th>Shade Name</th><th>Qisam</th>'
-    '<th class="num">1 Suit</th><th class="num">Kul Dhaaga</th><th>Hisaab</th><th class="num">Cones</th>'
-    '</tr></thead><tbody>'
-    + "".join(rows_html)
-    + f'<tr class="total"><td colspan="5">KUL DHAAGA TOTAL</td>'
-      f'<td class="num">{sum_disp:,.0f} {unit_lbl}</td><td></td>'
-      f'<td class="num"><span class="cone-pill">{total_cones}</span></td></tr>'
-    + '</tbody></table></div>',
-    unsafe_allow_html=True,
-)
-st.caption(
-    f"1 Cone = {cone_capacity_val:,.0f} {unit_lbl} • Wastage {waste_pct:g}% • "
-    f"Matching dhaaga har shade ka alag ({round(suits_per_shade, 2):g} suits/shade) • "
-    f"Boring / knife needles dhaaga mein shamil nahi"
-)
+if not cone_rows:
+    st.info("ℹ️ Is design mein koi embroidery thread color nahi mila (sirf Boring knife detect hua hai).")
+else:
+    sum_disp = sum_order_m if cone_unit == "Meters" else sum_order_m / YARDS_TO_METERS
+    st.markdown(
+        '<div class="table-wrap"><table class="dt"><thead><tr>'
+        '<th>Sooi</th><th>Code / Shade</th><th class="col-hide-sm">Shade Name</th><th class="col-hide-sm">Qisam</th>'
+        '<th class="num col-hide-sm">1 Suit</th><th class="num col-hide-sm">Kul Dhaaga</th><th class="col-hide-sm">Hisaab</th><th class="num">Cones</th>'
+        '</tr></thead><tbody>'
+        + "".join(rows_html)
+        + f'<tr class="total"><td colspan="2">KUL TOTAL</td>'
+          f'<td class="col-hide-sm"></td><td class="col-hide-sm"></td><td class="col-hide-sm"></td>'
+          f'<td class="num col-hide-sm">{sum_disp:,.0f} {unit_lbl}</td><td class="col-hide-sm"></td>'
+          f'<td class="num"><span class="cone-pill">{total_cones}</span></td></tr>'
+        + '</tbody></table></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        f"1 Cone = {cone_capacity_val:,.0f} {unit_lbl} • Wastage {waste_pct:g}% • "
+        f"Matching: har shade alag ({round(suits_per_shade, 2):g} suits/shade)"
+    )
 
 with st.expander("🔍 Hisaab ki Tafseel (Part-by-Part Breakdown)"):
-    det_rows = []
+    det_html = []
     for p_key, p in st.session_state.parts.items():
         cfg = p.get("cfg") or {}
         prd = results["part_runs_details"].get(p_key, {})
         f_m = _thread_len(p)
         pg_n = int(p.get("page_number") or 1)
-        p_nm = p.get("design_name", "Part") + (f" (Page {pg_n})" if pg_n > 1 else "")
-        det_rows.append({
-            "Part": p_nm,
-            "Setting": cfg.get("badge", ""),
-            "File Dhaaga (m)": round(f_m, 1),
-            "Dhaaga ×": round(float(cfg.get("dhaaga_mult", 1.0)), 4),
-            "1 Suit Dhaaga (m)": round(f_m * float(cfg.get("dhaaga_mult", 1.0)), 1),
-            "Machine Repeats": prd.get("runs", 0),
-        })
-    st.dataframe(pd.DataFrame(det_rows), width="stretch", hide_index=True)
+        p_nm = (p.get("design_name") or "Part") + (f" (Page {pg_n})" if pg_n > 1 else "")
+        d_mult = float(cfg.get("dhaaga_mult", 1.0))
+        det_html.append(
+            f'<tr>'
+            f'<td><strong>{html.escape(str(p_nm))}</strong></td>'
+            f'<td><span class="chip">{html.escape(str(cfg.get("badge", "")))}</span></td>'
+            f'<td class="num">{f_m:,.1f} m</td>'
+            f'<td class="num">×{d_mult:.4g}</td>'
+            f'<td class="num"><b>{f_m * d_mult:,.1f} m</b></td>'
+            f'<td class="num">{prd.get("runs", 0)}</td>'
+            f'</tr>'
+        )
+    st.markdown(
+        '<div class="table-wrap" style="margin-top:4px; margin-bottom:10px;"><table class="dt"><thead><tr>'
+        '<th>Part</th><th>Setting</th><th class="num">File Dhaaga</th>'
+        '<th class="num">Dhaaga ×</th><th class="num">1 Suit Dhaaga</th><th class="num">Machine Repeats</th>'
+        '</tr></thead><tbody>' + "".join(det_html) + '</tbody></table></div>',
+        unsafe_allow_html=True,
+    )
     st.markdown(
         "- **1 Suit Dhaaga** = Wilcom file ka dhaaga × Dhaaga multiplier (repeat aur chalne wale heads ke hisaab se)\n"
         "- **Common color cones** = `1 Suit × Kul Suits × Wastage ÷ Cone size` (upar round)\n"
@@ -1109,34 +1395,136 @@ with st.expander("🔍 Hisaab ki Tafseel (Part-by-Part Breakdown)"):
     )
 
 # ═══════════════════════════════════════════════════════════════════════════
-# STEP 5: WHATSAPP DHAAGA ORDER
+# STEP 5: SHORT WHATSAPP DHAAGA ORDER (1-CLICK COPY + DIRECT SEND)
 # ═══════════════════════════════════════════════════════════════════════════
 design_name = (st.session_state.get("suit_design_name") or "Design").strip()
-wa = f"🧵 *DHAAGA ORDER — {design_name}*\n"
-wa += f"Order: *{num_pieces} Suits* ({lots_disp:g} Lots) | {machine_heads} Heads | {base_colors_count} Shades\n\n"
+lot_lbl = "1 Lot" if abs(lots_disp - 1.0) < 0.001 else f"{lots_disp:g} Lots"
+wa_lines = [f"*{design_name}* — {num_pieces} Suits ({lot_lbl})", ""]
 for r in cone_rows:
     code = str(r["Code"]).strip()
-    desc = str(r["Description"]).strip()
-    label = code if (not desc or desc.lower() == code.lower()) else (desc if code.lower() in desc.lower() else f"{code} ({desc})")
+    desc_clean = re.sub(r'\(Check:[^)]+\)', '', str(r["Description"])).strip()
+    if not desc_clean or desc_clean.lower() in (code.lower(), "cd", "none", "n/a", "-"):
+        label = code
+    elif code.lower() in desc_clean.lower():
+        label = desc_clean
+    else:
+        label = f"{code} {desc_clean}"
     chk = r.get("Check_Code")
-    chk_s = f" (Check: {chk})" if chk and str(chk).lower() not in ("none", "nan", "") else ""
+    chk_s = f" (Chk {chk})" if chk and str(chk).lower() not in ("none", "nan", "") else ""
     if r["Is_Same"]:
         per_clr = re.search(r'(\d+)\s*Cones', str(r["Per Color Cones"]))
-        per_s = f" ({per_clr.group(1)}/shade)" if per_clr else ""
-        wa += f"• *{label}:* {r['Kul Cones (🧵)']} Cones{per_s}{chk_s}\n"
+        per_s = f" ({per_clr.group(1)}/clr)" if per_clr else ""
+        wa_lines.append(f"• {label}{chk_s}: *{r['Kul Cones (🧵)']}*{per_s}")
     else:
-        wa += f"• *{label}:* {r['Kul Cones (🧵)']} Cones{chk_s}\n"
-wa += f"\n*Kul Dhaaga: {total_cones} Cones*\n*Machine Repeats: {total_runs}*"
+        wa_lines.append(f"• {label}{chk_s}: *{r['Kul Cones (🧵)']}*")
+wa_lines.append("")
+wa_lines.append(f"*Total: {total_cones} Cones* | *Repeats: {total_runs}*")
+wa = "\n".join(wa_lines)
 
 st.markdown('<div class="sec-head"><span class="sec-num">5</span><span class="sec-title">WhatsApp Dhaaga Order</span></div>', unsafe_allow_html=True)
-with st.container(border=True):
-    w1, w2 = st.columns([3.0, 1.2], vertical_alignment="top")
-    with w1:
-        st.code(wa, language=None)
-    with w2:
-        st.markdown(
-            f'<a class="wa-btn" href="https://api.whatsapp.com/send?text={urllib.parse.quote(wa)}" '
-            f'target="_blank">📲 WhatsApp par Bhejein</a>'
-            f'<div class="wa-tip">💡 <b>1-Click Copy:</b> Left box ke top-right copy icon se poora dhaaga order ek click mein copy karke WhatsApp Web ya group mein paste kar sakte hain.</div>',
-            unsafe_allow_html=True,
-        )
+
+wa_url = f"https://wa.me/?text={urllib.parse.quote(wa)}"
+wa_json = json.dumps(wa).replace("</", "<\\/")
+wa_html_esc = html.escape(wa)
+wa_bg = "#111827" if is_dark else "#ffffff"
+wa_box_bg = "#1a2436" if is_dark else "#f8fafc"
+wa_border = "#25334a" if is_dark else "#e2e8f0"
+wa_text = "#f8fafc" if is_dark else "#0f172a"
+wa_copy_bg = "#1e293b" if is_dark else "#0f172a"
+wa_copy_hover = "#334155" if is_dark else "#1e293b"
+comp_height = min(520, max(195, 130 + len(wa_lines) * 26))
+
+wa_card_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+      * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }}
+      body {{ background: transparent; padding: 2px; }}
+      .card {{
+        background: {wa_bg}; border: 1px solid {wa_border};
+        border-radius: 14px; padding: 14px;
+      }}
+      .msg {{
+        background: {wa_box_bg}; border: 1px solid {wa_border};
+        border-radius: 10px; padding: 12px 14px;
+        color: {wa_text}; white-space: pre-wrap; word-break: break-word;
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13.5px; line-height: 1.55; margin-bottom: 12px;
+        max-height: 390px; overflow-y: auto;
+      }}
+      .actions {{
+        display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      }}
+      .btn {{
+        display: flex; align-items: center; justify-content: center; gap: 7px;
+        min-height: 48px; padding: 10px 14px; border-radius: 11px;
+        font-size: 15px; font-weight: 800; border: none; cursor: pointer;
+        text-decoration: none; transition: transform 0.14s ease, opacity 0.14s ease;
+        -webkit-tap-highlight-color: transparent;
+      }}
+      .btn:active {{ transform: scale(0.97); }}
+      .btn-copy {{
+        background: {wa_copy_bg}; color: #ffffff;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+      }}
+      .btn-copy:hover {{ background: {wa_copy_hover}; }}
+      .btn-copy.done {{ background: #059669; }}
+      .btn-wa {{
+        background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+        color: #ffffff;
+        box-shadow: 0 4px 14px rgba(22, 163, 74, 0.30);
+      }}
+      .btn-wa:hover {{ opacity: 0.94; }}
+    </style>
+    </head>
+    <body>
+      <div class="card">
+        <div class="msg">{wa_html_esc}</div>
+        <div class="actions">
+          <button id="copyBtn" class="btn btn-copy" type="button" onclick="copyOrder()">📋 1-Click Copy</button>
+          <a class="btn btn-wa" href="{wa_url}" target="_blank" rel="noopener noreferrer">📲 WhatsApp Send</a>
+        </div>
+      </div>
+      <script>
+        const orderText = {wa_json};
+        function showCopied() {{
+          const btn = document.getElementById('copyBtn');
+          btn.textContent = '✅ Copied!';
+          btn.classList.add('done');
+          setTimeout(() => {{
+            btn.textContent = '📋 1-Click Copy';
+            btn.classList.remove('done');
+          }}, 2000);
+        }}
+        function fallbackCopy(txt) {{
+          const ta = document.createElement('textarea');
+          ta.value = txt;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, txt.length);
+          let ok = false;
+          try {{ ok = document.execCommand('copy'); }} catch (e) {{}}
+          document.body.removeChild(ta);
+          if (ok) showCopied();
+        }}
+        function copyOrder() {{
+          if (navigator.clipboard && window.isSecureContext) {{
+            navigator.clipboard.writeText(orderText).then(showCopied).catch(() => fallbackCopy(orderText));
+          }} else {{
+            fallbackCopy(orderText);
+          }}
+        }}
+      </script>
+    </body>
+    </html>
+    """
+if hasattr(st, "iframe"):
+    st.iframe(wa_card_html, height=comp_height)
+else:
+    components.html(wa_card_html, height=comp_height, scrolling=False)
